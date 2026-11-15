@@ -8,9 +8,9 @@ use egui::RichText;
 use serde_json::{Map, Value, json};
 
 use crate::cam_panel::{Num, at, set, shown};
-use crate::i18n::{format, tr};
-use crate::theme::Tokens;
 use crate::ui_kit::{self, StatusTone};
+use solidcraft_theme::Tokens;
+use solidcraft_ui_text::{format, tr};
 
 /// The bar's and the turning's numbers.
 pub(crate) const NUMBERS: &[Num] = &[

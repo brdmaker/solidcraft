@@ -6,6 +6,7 @@ use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+use solidcraft_geom::MeshGeom as _;
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/cam")

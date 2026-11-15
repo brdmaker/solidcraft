@@ -14,9 +14,9 @@ use serde_json::{Map, Value, json};
 
 use crate::SolveApp;
 use crate::cam_lathe::{self, LatheAsk, LathePanel};
-use crate::i18n::{format, tr};
-use crate::theme::Tokens;
 use crate::ui_kit::{self, StatusTone};
+use solidcraft_theme::Tokens;
+use solidcraft_ui_text::{format, tr};
 
 /// A number of the job: where it lives (keys from the job's root), its label's message id, and
 /// whether it may be left empty (the job's default then).

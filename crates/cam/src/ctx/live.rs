@@ -119,6 +119,11 @@ fn id_over(p: &Profile, a: f64, b: f64) -> f64 {
     (i..=j).filter_map(|k| p.id.get(k)).copied().fold(f64::INFINITY, f64::min).max(0.0)
 }
 
+/// `x` rounded to 0.001 for a message, never shown as −0.000.
+fn mm3(x: f64) -> f64 {
+    (x * 1000.0).round() / 1000.0 + 0.0
+}
+
 fn deg(a: f64) -> f64 {
     let d = a.to_degrees();
     let d = if d < 0.0 { d + 360.0 } else { d };
@@ -157,7 +162,9 @@ pub fn axial_holes(job: &CtxJob, f: &PartFeatures, taken: &[[f64; 2]]) -> (Vec<L
         let Some(t) = fitting(job, ToolKind::Drill, Mount::Axial, h.diameter) else {
             warnings.push(format!(
                 "the Ø{:.2} hole at X{:.3} Y{:.3} is not drilled: no live axial drill of that size",
-                h.diameter, h.center[0], h.center[1]
+                h.diameter,
+                mm3(h.center[0]),
+                mm3(h.center[1])
             ));
             continue;
         };
@@ -166,13 +173,19 @@ pub fn axial_holes(job: &CtxJob, f: &PartFeatures, taken: &[[f64; 2]]) -> (Vec<L
         if !h.through {
             warnings.push(format!(
                 "the blind Ø{:.2} hole at X{:.3} Y{:.3} is left with T{}'s point at its floor",
-                h.diameter, h.center[0], h.center[1], t.number
+                h.diameter,
+                mm3(h.center[0]),
+                mm3(h.center[1]),
+                t.number
             ));
         }
         if h.z_top - to > t.flute_length {
             warnings.push(format!(
                 "the Ø{:.2} hole at X{:.3} Y{:.3} is deeper than T{}'s flutes: drilled to their length",
-                h.diameter, h.center[0], h.center[1], t.number
+                h.diameter,
+                mm3(h.center[0]),
+                mm3(h.center[1]),
+                t.number
             ));
         }
         let to = to.max(h.z_top - t.flute_length);

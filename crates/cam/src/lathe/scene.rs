@@ -13,7 +13,7 @@
 use schemars::JsonSchema;
 use serde::Serialize;
 use solidcore_record::Vec3;
-use solidcraft_geom::Vec3Geom;
+use solidcraft_geom::{MeshGeom, Vec3Geom};
 use solidcraft_kernel::Body;
 
 use super::job::{Front, LatheJob, LatheToolKind, ToolSide};

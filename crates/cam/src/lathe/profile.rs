@@ -12,6 +12,7 @@
 //! of the cut from the axis is the outer radius there, the nearest the inner.
 
 use solidcore_record::brep::Loop;
+use solidcraft_geom::MeshGeom;
 use solidcraft_geom::brep::eval::CurveEval;
 use solidcraft_kernel::{Body, FaceSurface, face_surface};
 
