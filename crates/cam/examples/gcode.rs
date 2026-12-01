@@ -1,5 +1,7 @@
 //! Plan a job and write its LinuxCNC program: `cargo run -p solidcraft-cam --example gcode --
 //! JOB.json OUT.ngc`. The parts' `design`s are STEP files relative to the job.
+// A developer tool run by hand, not a process another program starts (see print_stderr in Cargo.toml).
+#![allow(clippy::print_stderr)]
 
 use std::path::Path;
 use std::process::ExitCode;

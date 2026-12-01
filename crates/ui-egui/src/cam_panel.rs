@@ -16,7 +16,7 @@ use crate::SolveApp;
 use crate::cam_lathe::{self, LatheAsk, LathePanel};
 use crate::ui_kit::{self, StatusTone};
 use solidcraft_theme::Tokens;
-use solidcraft_ui_text::{format, tr};
+use solidcraft_ui_text::{tr, tr_by_id};
 
 /// A number of the job: where it lives (keys from the job's root), its label's message id, and
 /// whether it may be left empty (the job's default then).
@@ -276,7 +276,7 @@ impl CamPanel {
                 }
                 continue;
             }
-            let x: f64 = text.replace(',', ".").parse().map_err(|_| format("cam_panel.not_a_number", &[("field", tr(n.label))]))?;
+            let x: f64 = text.replace(',', ".").parse().map_err(|_| tr!("cam_panel.not_a_number", field = tr_by_id(n.label)))?;
             set(&mut job, n.path, json!(x));
         }
         for (c, i) in CHOICES.iter().zip(&self.choices) {
@@ -287,7 +287,7 @@ impl CamPanel {
         }
         let mut parts = Vec::new();
         for p in &self.parts {
-            let q: u32 = p.quantity.trim().parse().map_err(|_| format("cam_panel.not_a_number", &[("field", tr("cam_panel.quantity"))]))?;
+            let q: u32 = p.quantity.trim().parse().map_err(|_| tr!("cam_panel.not_a_number", field = tr!("cam_panel.quantity")))?;
             let mut o = Map::new();
             o.insert("design".into(), json!(p.design));
             o.insert("body".into(), json!(p.body));
@@ -296,7 +296,7 @@ impl CamPanel {
             parts.push(Value::Object(o));
         }
         if parts.is_empty() {
-            return Err(tr("cam_panel.no_parts").to_string());
+            return Err(tr!("cam_panel.no_parts").to_string());
         }
         job["parts"] = Value::Array(parts);
         Ok(job)
@@ -396,7 +396,7 @@ pub fn tick(panel: &mut CamPanel, wait: bool) {
         }
     };
     let Some(Running { command, .. }) = panel.running.take() else { return };
-    finish(panel, command, outcome.unwrap_or_else(|| Err(format("cam_panel.stopped", &[("command", command)]))));
+    finish(panel, command, outcome.unwrap_or_else(|| Err(tr!("cam_panel.stopped", command = command))));
 }
 
 fn finish(panel: &mut CamPanel, command: &str, r: Result<Value, String>) {
@@ -412,7 +412,7 @@ fn finish(panel: &mut CamPanel, command: &str, r: Result<Value, String>) {
         }
         Ok(v) => {
             let path = v["path"].as_str().unwrap_or("");
-            panel.message = Some((format("cam_panel.written", &[("path", path)]), false));
+            panel.message = Some((tr!("cam_panel.written", path = path), false));
         }
     }
 }
@@ -428,16 +428,16 @@ fn read_picture(v: &Value) -> Option<egui::ColorImage> {
 /// The report's lines: label and value.
 fn report_lines(r: &Value) -> Vec<(String, String)> {
     let mm = |x: &Value| format!("{} mm", shown(x.as_f64().unwrap_or(0.0)));
-    let min = |x: &Value| format("cam_panel.minutes", &[("minutes", &format!("{:.1}", x.as_f64().unwrap_or(0.0)))]);
+    let min = |x: &Value| tr!("cam_panel.minutes", minutes = &format!("{:.1}", x.as_f64().unwrap_or(0.0)));
     let parts = r["parts"].as_array().cloned().unwrap_or_default();
     let free = parts.iter().filter(|p| p["free"] == true).count();
     vec![
-        (tr("cam_panel.feed_time").to_string(), min(&r["feed_minutes"])),
-        (tr("cam_panel.air_time").to_string(), min(&r["air_minutes"])),
-        (tr("cam_panel.left").to_string(), mm(&r["max_left"])),
-        (tr("cam_panel.gouge").to_string(), mm(&r["max_gouge"])),
-        (tr("cam_panel.rapid_hits").to_string(), r["rapid_hits"].as_array().map_or(0, Vec::len).to_string()),
-        (tr("cam_panel.free").to_string(), format("cam_panel.of", &[("done", &free.to_string()), ("all", &parts.len().to_string())])),
+        (tr!("cam_panel.feed_time").to_string(), min(&r["feed_minutes"])),
+        (tr!("cam_panel.air_time").to_string(), min(&r["air_minutes"])),
+        (tr!("cam_panel.left").to_string(), mm(&r["max_left"])),
+        (tr!("cam_panel.gouge").to_string(), mm(&r["max_gouge"])),
+        (tr!("cam_panel.rapid_hits").to_string(), r["rapid_hits"].as_array().map_or(0, Vec::len).to_string()),
+        (tr!("cam_panel.free").to_string(), tr!("cam_panel.of", done = &free.to_string(), all = &parts.len().to_string())),
     ]
 }
 
@@ -463,37 +463,37 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let t = Tokens::get();
     let mut ask = None;
     let mut remove = None;
-    let title = tr("cam_panel.title").to_string();
+    let title = tr!("cam_panel.title").to_string();
     let closed = ui_kit::Window::new(egui::Id::unique("sc_cam_job"), "settings", &title).cards(5.0).page_rows(24.0).show_body(ctx, |ui| {
         // the actions and what they did, above the form so they stay in view
         ui.horizontal_wrapped(|ui| {
             ui.add_enabled_ui(!d.busy(), |ui| {
-                if ui_kit::button(ui, tr("cam_panel.simulate"), ui_kit::Button::Primary).clicked() {
+                if ui_kit::button(ui, tr!("cam_panel.simulate"), ui_kit::Button::Primary).clicked() {
                     ask = Some(Ask::Simulate);
                 }
-                if ui_kit::button(ui, tr("cam_panel.write_gcode"), ui_kit::Button::Normal).clicked() {
+                if ui_kit::button(ui, tr!("cam_panel.write_gcode"), ui_kit::Button::Normal).clicked() {
                     ask = Some(Ask::Gcode);
                 }
-                if ui_kit::button(ui, tr("cam_panel.export_zip"), ui_kit::Button::Normal).clicked() {
+                if ui_kit::button(ui, tr!("cam_panel.export_zip"), ui_kit::Button::Normal).clicked() {
                     ask = Some(Ask::Zip);
                 }
             });
-            if ui_kit::button(ui, tr("cam_panel.open_job"), ui_kit::Button::Normal).clicked() {
+            if ui_kit::button(ui, tr!("cam_panel.open_job"), ui_kit::Button::Normal).clicked() {
                 ask = Some(Ask::Open);
             }
-            if ui_kit::button(ui, tr("cam_panel.save_job"), ui_kit::Button::Normal).clicked() {
+            if ui_kit::button(ui, tr!("cam_panel.save_job"), ui_kit::Button::Normal).clicked() {
                 ask = Some(Ask::Save);
             }
         });
         if let Some(r) = &d.running {
             let what = if matches!(r.command, "cam.job.simulate" | "cam.lathe.plan") { "cam_panel.simulating" } else { "cam_panel.writing" };
-            ui_kit::status_line(ui, tr(what), StatusTone::Dim);
+            ui_kit::status_line(ui, tr_by_id(what), StatusTone::Dim);
         }
         if let Some((m, error)) = &d.message {
             ui_kit::status_line(ui, m, if *error { StatusTone::Error } else { StatusTone::Dim });
         }
-        let machines: Vec<&str> = MACHINES.iter().map(|l| tr(l)).collect();
-        ui_kit::choice_row(ui, tr("cam_panel.machine"), "sc_cam_machine", &mut d.mode, &machines);
+        let machines: Vec<&str> = MACHINES.iter().map(|l| tr_by_id(l)).collect();
+        ui_kit::choice_row(ui, tr!("cam_panel.machine"), "sc_cam_machine", &mut d.mode, &machines);
         // the settings on the left, the simulation on the right
         ui.columns(2, |cols| {
             let [left, right] = cols else { return };
@@ -506,11 +506,11 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                 return;
             }
             ui_kit::scope(left, |ui| {
-                ui.label(RichText::new(tr("cam_panel.sheet")).strong());
+                ui.label(RichText::new(tr!("cam_panel.sheet")).strong());
                 let mut k = 0;
                 for n in STOCK {
                     if let Some(v) = d.numbers.get_mut(k) {
-                        ui_kit::expr_row(ui, tr(n.label), v);
+                        ui_kit::expr_row(ui, tr_by_id(n.label), v);
                     }
                     k += 1;
                 }
@@ -518,55 +518,55 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                 switch(ui, &mut d.switches, 0);
 
                 ui.separator();
-                ui.label(RichText::new(tr("cam_panel.parts")).strong());
-                let orients: Vec<&str> = ORIENT_LABELS.iter().map(|l| tr(l)).collect();
+                ui.label(RichText::new(tr!("cam_panel.parts")).strong());
+                let orients: Vec<&str> = ORIENT_LABELS.iter().map(|l| tr_by_id(l)).collect();
                 for (i, p) in d.parts.iter_mut().enumerate() {
                     let name = if p.design.is_empty() {
-                        format("cam_panel.in_open_design", &[("body", &p.body)])
+                        tr!("cam_panel.in_open_design", body = &p.body)
                     } else {
                         let file = std::path::Path::new(&p.design).file_name().map_or(p.design.clone(), |f| f.to_string_lossy().into_owned());
                         if p.body.is_empty() { file } else { format!("{file} · {}", p.body) }
                     };
                     ui.label(RichText::new(name).color(t.text));
                     if !p.design.is_empty() {
-                        ui_kit::text_row(ui, tr("cam_panel.body"), &mut p.body, "");
+                        ui_kit::text_row(ui, tr!("cam_panel.body"), &mut p.body, "");
                     }
-                    ui_kit::expr_row(ui, tr("cam_panel.quantity"), &mut p.quantity);
-                    ui_kit::choice_row(ui, tr("cam_panel.way_up"), &format!("sc_cam_up_{i}"), &mut p.orient, &orients);
-                    if ui_kit::button(ui, tr("cam_panel.remove"), ui_kit::Button::Normal).clicked() {
+                    ui_kit::expr_row(ui, tr!("cam_panel.quantity"), &mut p.quantity);
+                    ui_kit::choice_row(ui, tr!("cam_panel.way_up"), &format!("sc_cam_up_{i}"), &mut p.orient, &orients);
+                    if ui_kit::button(ui, tr!("cam_panel.remove"), ui_kit::Button::Normal).clicked() {
                         remove = Some(i);
                     }
                 }
                 ui.horizontal_wrapped(|ui| {
-                    if ui_kit::button(ui, tr("cam_panel.add_file"), ui_kit::Button::Normal).clicked() {
+                    if ui_kit::button(ui, tr!("cam_panel.add_file"), ui_kit::Button::Normal).clicked() {
                         ask = Some(Ask::AddFile);
                     }
-                    if ui_kit::button(ui, tr("cam_panel.add_open"), ui_kit::Button::Normal).clicked() {
+                    if ui_kit::button(ui, tr!("cam_panel.add_open"), ui_kit::Button::Normal).clicked() {
                         ask = Some(Ask::AddOpen);
                     }
                 });
 
                 ui.separator();
-                ui.label(RichText::new(tr("cam_panel.strategy")).strong());
+                ui.label(RichText::new(tr!("cam_panel.strategy")).strong());
                 choice(ui, &mut d.choices, 1);
                 choice(ui, &mut d.choices, 2);
                 for n in STRATEGY {
                     if let Some(v) = d.numbers.get_mut(k) {
                         if n.optional {
-                            ui_kit::hint_row(ui, tr(n.label), v, tr("cam_panel.one_pass"));
+                            ui_kit::hint_row(ui, tr_by_id(n.label), v, tr!("cam_panel.one_pass"));
                         } else {
-                            ui_kit::expr_row(ui, tr(n.label), v);
+                            ui_kit::expr_row(ui, tr_by_id(n.label), v);
                         }
                     }
                     k += 1;
                 }
 
                 ui.separator();
-                ui.label(RichText::new(tr("cam_panel.feeds")).strong());
+                ui.label(RichText::new(tr!("cam_panel.feeds")).strong());
                 switch(ui, &mut d.switches, 1);
                 for n in FEEDS {
                     if let Some(v) = d.numbers.get_mut(k) {
-                        ui_kit::expr_row(ui, tr(n.label), v);
+                        ui_kit::expr_row(ui, tr_by_id(n.label), v);
                     }
                     k += 1;
                 }
@@ -575,14 +575,14 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                 choice(ui, &mut d.choices, 3);
 
                 ui.separator();
-                ui_kit::expr_row(ui, tr("cam_panel.cell"), &mut d.cell);
+                ui_kit::expr_row(ui, tr!("cam_panel.cell"), &mut d.cell);
             });
             let ui = right;
             if d.result.is_none() && d.running.is_none() {
-                ui_kit::status_line(ui, tr("cam_panel.press_simulate"), StatusTone::Dim);
+                ui_kit::status_line(ui, tr!("cam_panel.press_simulate"), StatusTone::Dim);
             }
             if let Some(s) = d.result.as_mut() {
-                ui.label(RichText::new(tr("cam_panel.result")).strong());
+                ui.label(RichText::new(tr!("cam_panel.result")).strong());
                 // two to a row, labels whole
                 egui::Grid::new("sc_cam_report").num_columns(4).spacing([12.0, 4.0]).show(ui, |ui| {
                     for (i, (label, value)) in report_lines(&s.report).into_iter().enumerate() {
@@ -660,7 +660,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                             } else {
                                 panel.base = job;
                             }
-                            (format("cam_panel.written", &[("path", &path)]), false)
+                            (tr!("cam_panel.written", path = &path), false)
                         }
                         Err(e) => (format!("{path}: {e}"), true),
                     });
@@ -684,7 +684,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                 start(app, &mut d, "cam.job.simulate", params);
             }
             (Err(e), _) => d.message = Some((e, true)),
-            (_, Err(_)) => d.message = Some((format("cam_panel.not_a_number", &[("field", tr("cam_panel.cell"))]), true)),
+            (_, Err(_)) => d.message = Some((tr!("cam_panel.not_a_number", field = tr!("cam_panel.cell")), true)),
         },
         Some(ask @ (Ask::Gcode | Ask::Zip)) => match d.current_job() {
             Ok(job) => {
@@ -712,14 +712,14 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
 /// The row of choice `i` of [`CHOICES`].
 fn choice(ui: &mut egui::Ui, choices: &mut [usize], i: usize) {
     let (Some(c), Some(sel)) = (CHOICES.get(i), choices.get_mut(i)) else { return };
-    let labels: Vec<&str> = c.labels.iter().map(|l| tr(l)).collect();
+    let labels: Vec<&str> = c.labels.iter().map(|l| tr_by_id(l)).collect();
     ui_kit::choice_row(ui, tr(c.label), &format!("sc_cam_choice_{i}"), sel, &labels);
 }
 
 /// The checkbox of switch `i` of [`SWITCHES`].
 fn switch(ui: &mut egui::Ui, switches: &mut [bool], i: usize) {
     let (Some((_, label)), Some(on)) = (SWITCHES.get(i), switches.get_mut(i)) else { return };
-    ui_kit::checkbox(ui, tr(label), on);
+    ui_kit::checkbox(ui, tr_by_id(label), on);
 }
 
 #[cfg(test)]

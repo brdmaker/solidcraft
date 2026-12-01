@@ -1,6 +1,8 @@
 //! Plans a job whose parts are STEP files and writes its toolpath preview (PNG or SVG), without
 //! the rest of SolidCraft: `cargo run -p solidcraft-cam --example preview -- JOB.json OUT.png [WIDTH]`.
 //! Part designs are relative to the job file. Prints the operations and any warnings.
+// A developer tool run by hand, not a process another program starts (see print_stderr in Cargo.toml).
+#![allow(clippy::print_stderr)]
 
 use std::path::Path;
 use std::process::ExitCode;

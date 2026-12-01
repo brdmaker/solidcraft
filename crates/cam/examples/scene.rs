@@ -3,6 +3,8 @@
 //!
 //! `cargo run -p solidcraft-cam --example scene -- JOB.json OUT.zip` (or an output folder); the
 //! parts' `design`s are STEP files relative to the job.
+// A developer tool run by hand, not a process another program starts (see print_stderr in Cargo.toml).
+#![allow(clippy::print_stderr)]
 
 use std::path::Path;
 use std::process::ExitCode;

@@ -1,235 +1,204 @@
-//! Contracts and result types for the commands in `cmd/cam.rs`.
+//! Contracts and result types for `cmd/cam.rs`: parametric multi-stage radial lift cams (#24700).
 
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
-/// Which body to read machining features from.
-#[derive(Debug, Deserialize, JsonSchema)]
+/// Radial follower lift law for one angular stage.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum CamLiftLaw {
+    /// Constant lift (zero velocity and acceleration).
+    Dwell,
+    /// Constant radial velocity (Archimedean spiral).
+    Linear,
+    /// Simple harmonic motion.
+    Harmonic,
+    /// Cycloidal displacement (zero velocity and acceleration at stage boundaries).
+    Cycloidal,
+}
+
+/// Origin plane on which the cam profile sketch is placed.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum CamPlane {
+    /// World XY plane (axis along +Z).
+    #[default]
+    XY,
+    /// World XZ plane (axis along -Y).
+    XZ,
+    /// World YZ plane (axis along +X).
+    YZ,
+}
+
+/// One ordered angular stage of a parametric radial lift cam.
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
-pub struct PartInspectParams {
-    /// The body's name. It is machined from the top (+Z) on a 3-axis router.
-    pub body: String,
-}
-
-/// A job to nest: the job itself, or the path of its JSON file.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[schemars(deny_unknown_fields)]
-pub struct JobNestParams {
-    /// The job (stock, nest, tools, parts) as an object, or the path of a job file. A part's
-    /// `design` is relative to the job file (an object: to the open design's folder); an empty
-    /// `design` takes the body from the open design.
-    pub job: serde_json::Value,
-}
-
-/// One part of a nested job, as read from its design.
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct NestedPart {
-    pub label: String,
-    /// Which of the part's own axes is up on the machine.
-    pub up: solidcraft_cam::job::Up,
-    pub design: String,
-    pub body: String,
-    pub quantity: u32,
-    /// Height of the part, mm.
-    pub height: f64,
-    /// Sheet thickness left above the part when its bottom sits on the sheet's: faced off first.
-    pub face_off: f64,
-    /// The part's box seen from above, in its own coordinates.
-    pub bounds: [[f64; 2]; 2],
-    pub outline_area: f64,
-    /// Faces it cannot machine (see `cam.part.inspect`).
-    pub unsupported: usize,
-}
-
-/// What `cam.job.nest` returns.
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct JobNestResult {
-    pub sheet: [f64; 2],
-    pub thickness: f64,
-    pub parts: Vec<NestedPart>,
-    pub nesting: solidcraft_cam::nest::Nesting,
-}
-
-/// A job to plan and export as models for a machine's own viewer.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[schemars(deny_unknown_fields)]
-pub struct JobExportSceneParams {
-    /// The job (as for `cam.job.nest`): an object or the path of a job file.
-    pub job: serde_json::Value,
-    /// Where to write `scene.json`, `stock.stl`, `placed.stl` and `parts/*.stl`: a `.zip` file
-    /// holding them all, or a folder.
-    pub path: String,
-}
-
-/// What `cam.job.export_scene` returns.
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct JobExportSceneResult {
-    /// The archive or folder written.
-    pub path: String,
-    /// The files written, relative to the folder or as named in the archive.
-    pub files: Vec<String>,
-    /// What `scene.json` says.
-    pub scene: solidcraft_cam::scene::SceneDoc,
-    /// The plan's warnings (faces not machined, copies not placed...).
-    pub warnings: Vec<String>,
-}
-
-/// A job to plan and write as a LinuxCNC program.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[schemars(deny_unknown_fields)]
-pub struct JobGcodeParams {
-    /// The job (as for `cam.job.nest`): an object or the path of a job file.
-    pub job: serde_json::Value,
-    /// The program file to write (`.ngc`).
-    pub path: String,
-}
-
-/// What `cam.job.gcode` returns.
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct JobGcodeResult {
-    pub path: String,
-    /// Lines in the program.
-    pub lines: usize,
-    /// The tools it loads, in order of first use.
-    pub tools: Vec<u32>,
-    /// Operations in the order they run.
-    pub operations: Vec<String>,
-    /// The plan's warnings.
-    pub warnings: Vec<String>,
-}
-
-/// A job to plan and simulate.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[schemars(deny_unknown_fields)]
-pub struct JobSimulateParams {
-    /// The job (as for `cam.job.nest`): an object or the path of a job file.
-    pub job: serde_json::Value,
-    /// A cell of the height map, mm (default 0.25).
+pub struct CamStageParam {
+    /// Motion law for this stage (`dwell`, `linear`, `harmonic`, `cycloidal`).
+    pub law: CamLiftLaw,
+    /// Angular sweep in degrees (`> 0`, all stages must sum to 360).
+    #[schemars(schema_with = "positive_sweep_schema")]
+    pub sweep_deg: f64,
+    /// Radial lift above the base circle at the end of this stage (mm).
+    pub end_lift: f64,
+    /// Optional radial lift at the start of this stage (mm). Defaults to the previous stage's
+    /// `end_lift`, or `0.0` for the first stage.
     #[serde(default)]
-    pub cell: Option<f64>,
-    /// A PNG to draw the machined sheet in, with the report's spots marked.
+    pub start_lift: Option<f64>,
+}
+
+/// Parameters for `solid.cam`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct CamParams {
+    /// Base circle radius `R0` of the cam surface at zero lift (mm, `> 0`, `<= 10000`).
+    #[schemars(schema_with = "positive_radius_schema")]
+    pub base_radius: f64,
+    /// Follower roller radius `r_f` in mm (`>= 0`, default `0` for knife-edge follower).
     #[serde(default)]
-    pub image: Option<String>,
-}
-
-/// What `cam.job.simulate` returns.
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct JobSimulateResult {
-    pub report: solidcraft_cam::sim::SimReport,
-    /// The plan's warnings.
-    pub warnings: Vec<String>,
-    /// The picture written, if one was asked for.
-    pub image: Option<String>,
-}
-
-/// A lathe job to plan and simulate.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[schemars(deny_unknown_fields)]
-pub struct LathePlanParams {
-    /// The lathe job as an object, or the path of a job file: {machine?, stock: {diameter,
-    /// material?, length?, in_chuck?, face_allowance?, parting_allowance?, chuck_clearance?},
-    /// part: {body, design?, name?, front?, threads?}, library?, tools?, strategy?, post?}. The
-    /// part's `design` is relative to the job file (an object: to the open design's folder); an
-    /// empty `design` takes the body from the open design.
-    pub job: serde_json::Value,
-    /// A PNG to draw the simulated half section in.
+    #[schemars(schema_with = "roller_radius_schema")]
+    pub roller_radius: Option<f64>,
+    /// Ordered angular stages whose sweeps sum to 360 degrees (1..=64 stages).
+    pub stages: Vec<CamStageParam>,
+    /// Optional extrusion thickness in mm (`> 0`). When provided, extrudes the closed cam sketch
+    /// into a solid body; when omitted, creates the closed cam profile sketch only.
     #[serde(default)]
-    pub image: Option<String>,
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub thickness: Option<f64>,
+    /// Optional coaxial through-bore diameter in mm (`> 0`, requires `thickness`). Must leave at
+    /// least 0.5 mm wall inside the minimum cam surface radius.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub bore_diameter: Option<f64>,
+    /// Sketch plane (`XY`, `XZ`, or `YZ`; default `XY`).
+    #[serde(default)]
+    pub plane: Option<CamPlane>,
+    /// Plane offset along the plane normal in mm (default `0`).
+    #[serde(default)]
+    pub offset: Option<f64>,
+    /// Maximum spline fit deviation from the exact cam profile in mm (`0.0001..=10`, default `0.01`).
+    #[serde(default)]
+    #[schemars(schema_with = "fit_tolerance_schema")]
+    pub fit_tolerance: Option<f64>,
+    /// Number of exact profile samples generated per stage (`8..=360`, default `36`).
+    #[serde(default)]
+    #[schemars(range(min = 8, max = 360))]
+    pub samples_per_stage: Option<usize>,
+    /// Optional base name for the created sketch and solid body.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
-/// What `cam.lathe.plan` returns.
+fn positive_radius_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "Base circle radius R0 of the cam surface at zero lift in mm (> 0, <= 10000).",
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 10000
+    })
+}
+
+fn roller_radius_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "Translating follower roller radius in mm (>= 0, default 0 for a knife-edge follower).",
+        "type": ["number", "null"],
+        "minimum": 0,
+        "maximum": 10000
+    })
+}
+
+fn positive_sweep_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "Angular sweep of this stage in degrees (> 0, <= 360).",
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 360
+    })
+}
+
+fn optional_positive_mm_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "type": ["number", "null"],
+        "exclusiveMinimum": 0,
+        "maximum": 10000
+    })
+}
+
+fn fit_tolerance_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "Spline fitting tolerance in mm from 0.0001 to 10 (default 0.01).",
+        "type": ["number", "null"],
+        "minimum": 0.0001,
+        "maximum": 10
+    })
+}
+
+/// Analytical kinematic report for one stage of the generated cam.
 #[derive(Debug, Serialize, JsonSchema)]
-pub struct LathePlanResult {
-    /// The machine, the bar as set up, the part's outline and bore, the tools in the order the
-    /// program loads them, the operations, the threads, the warnings and the simulation's report:
-    /// what an exported scene's `scene.json` says.
-    pub scene: solidcraft_cam::lathe::scene::LatheSceneDoc,
-    /// The picture written, if one was asked for.
-    pub image: Option<String>,
+pub struct CamStageReport {
+    /// Motion law of this stage.
+    pub law: CamLiftLaw,
+    /// Stage start angle in degrees.
+    pub start_angle_deg: f64,
+    /// Stage end angle in degrees.
+    pub end_angle_deg: f64,
+    /// Radial lift at stage start (mm).
+    pub start_lift: f64,
+    /// Radial lift at stage end (mm).
+    pub end_lift: f64,
+    /// Peak effective lever radius `max |dR/dtheta|` in this stage (mm/rad).
+    pub max_lever_radius: f64,
+    /// Peak pressure angle `max |atan(R'/R_p)|` in this stage (degrees).
+    pub max_pressure_angle_deg: f64,
+    /// Minimum convex pitch-curve radius of curvature in this stage (mm), if any point is convex.
+    pub min_curvature_radius: Option<f64>,
+    /// Whether `dR/dtheta` is C1-continuous across the entry boundary of this stage.
+    pub c1_entry: bool,
 }
 
-/// A lathe job to write out: its program, or its scene for a machine's viewer.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[schemars(deny_unknown_fields)]
-pub struct LatheWriteParams {
-    /// The lathe job (as for `cam.lathe.plan`): an object or the path of a job file.
-    pub job: serde_json::Value,
-    /// The file to write: the program (`.ngc`), or the scene (a `.zip`, or a folder).
-    pub path: String,
-}
-
-/// What `cam.lathe.gcode` and `cam.lathe.export_scene` return.
+/// Result returned by `solid.cam`.
 #[derive(Debug, Serialize, JsonSchema)]
-pub struct LatheWriteResult {
-    /// The file or folder written.
-    pub path: String,
-    /// The files written: the program, or the scene's files as named in the archive or folder.
-    pub files: Vec<String>,
-    /// Lines in the program.
-    pub lines: usize,
-    /// The tools the program loads, in order of first use.
-    pub tools: Vec<u32>,
-    /// Operations in the order they run.
-    pub operations: Vec<String>,
-    /// The plan's warnings.
-    pub warnings: Vec<String>,
+pub struct CamResult {
+    /// Feature id of the created closed cam profile sketch.
+    pub sketch: u64,
+    /// Name of the extruded solid body when `thickness` was supplied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    /// Exact B-rep volume of the extruded cam body in mm^3, when extruded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_mm3: Option<f64>,
+    /// Exact B-rep surface area of the extruded cam body in mm^2, when extruded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area_mm2: Option<f64>,
+    /// Base circle radius `R0` (mm).
+    pub base_radius: f64,
+    /// Follower roller radius `r_f` (mm).
+    pub roller_radius: f64,
+    /// Maximum follower lift across the full 360-degree cycle (mm).
+    pub max_lift: f64,
+    /// Minimum follower lift across the full 360-degree cycle (mm).
+    pub min_lift: f64,
+    /// Overall peak effective lever radius `max |dR/dtheta|` (mm/rad).
+    pub max_lever_radius: f64,
+    /// Overall peak pressure angle (degrees).
+    pub max_pressure_angle_deg: f64,
+    /// Minimum convex pitch-curve radius of curvature over the full cycle (mm).
+    pub min_curvature_radius: f64,
+    /// Whether every stage boundary and the 360-degree seam are C0-continuous.
+    pub c0_continuous: bool,
+    /// Whether every stage boundary and the 360-degree seam are C1-continuous in `dR/dtheta`.
+    pub c1_continuous: bool,
+    /// Number of spline curves created in the profile sketch.
+    pub profile_curves: usize,
+    /// Maximum fitting deviation between the fitted spline(s) and exact sampled cam points (mm).
+    pub fit_deviation_mm: f64,
+    /// Per-stage kinematic reports in input order.
+    pub stages: Vec<CamStageReport>,
+    /// In the warn parameter-check mode: what the call's parameters got wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
 }
 
-/// A turn-mill job for the twin-spindle lathe to plan and check.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[schemars(deny_unknown_fields)]
-pub struct CtxPlanParams {
-    /// The turn-mill job as an object, or the path of a job file: {machine?, stock: {diameter,
-    /// material?, stick_out?, face_allowance?, parting_allowance?, back_allowance?,
-    /// chuck_clearance?}, part: {body, design?, name?, front?, threads?}, library?, tools?,
-    /// live_tools?, transfer?, strategy?, post?}. The part's `design` is relative to the job file
-    /// (an object: to the open design's folder); an empty `design` takes the body from the open
-    /// design.
-    pub job: serde_json::Value,
-}
-
-/// One side's work in a turn-mill plan.
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct CtxSide {
-    /// Operations in the order the side's program runs them (turning, then the live tools; side
-    /// 1's parting last).
-    pub operations: Vec<String>,
-    /// The tools the program loads, in order of first use.
-    pub tools: Vec<u32>,
-}
-
-/// What `cam.ctx.plan` returns.
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct CtxPlanResult {
-    /// How much of the part's front chuck 2 grips, mm.
-    pub grip: f64,
-    pub side1: CtxSide,
-    pub side2: CtxSide,
-    /// Both sides' turning simulated in the half section (side 2's on what side 1 cut off), and
-    /// the live tools' points found inside the finished part.
-    pub simulation: solidcraft_cam::ctx::sim::CtxSimReport,
-    pub warnings: Vec<String>,
-}
-
-/// A turn-mill job to write out as its two programs.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[schemars(deny_unknown_fields)]
-pub struct CtxWriteParams {
-    /// The turn-mill job (as for `cam.ctx.plan`): an object or the path of a job file.
-    pub job: serde_json::Value,
-    /// The programs' path: `<name>.ngc` writes `<name>_1.ngc` (side 1) and `<name>_2.ngc` (side
-    /// 2) beside it.
-    pub path: String,
-}
-
-/// What `cam.ctx.gcode` returns.
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct CtxWriteResult {
-    /// The two programs written, side 1's then side 2's.
-    pub files: Vec<String>,
-    /// Lines in each.
-    pub lines: Vec<usize>,
-    pub side1: CtxSide,
-    pub side2: CtxSide,
-    pub warnings: Vec<String>,
-}
+#[cfg(test)]
+#[path = "cam_tests.rs"]
+mod tests;

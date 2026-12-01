@@ -2,6 +2,8 @@
 //! `cargo run -p solidcraft-cam --example lathe -- JOB.json OUT.ngc [OUT.svg [OUT.zip]]`. The part's
 //! `design` is a STEP file relative to the job. Prints the operations, the warnings and the
 //! simulation's report; the zip holds the scene (models, tool data, the program).
+// A developer tool run by hand, not a process another program starts (see print_stderr in Cargo.toml).
+#![allow(clippy::print_stderr)]
 
 use std::path::Path;
 use std::process::ExitCode;

@@ -1,6 +1,8 @@
 //! Plan a job, simulate cutting it on a height map and compare the result with its parts:
 //! `cargo run -p solidcraft-cam --example simulate -- JOB.json OUT.png [CELL_MM]`. Prints the
 //! report as JSON; the PNG shows the machined sheet with the spots the report names.
+// A developer tool run by hand, not a process another program starts (see print_stderr in Cargo.toml).
+#![allow(clippy::print_stderr)]
 
 use std::path::Path;
 use std::process::ExitCode;

@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use crate::cam_panel::{Num, at, set, shown};
 use crate::ui_kit::{self, StatusTone};
 use solidcraft_theme::Tokens;
-use solidcraft_ui_text::{format, tr};
+use solidcraft_ui_text::{tr, tr_by_id};
 
 /// The bar's and the turning's numbers.
 pub(crate) const NUMBERS: &[Num] = &[
@@ -146,13 +146,13 @@ impl LathePanel {
                 }
                 continue;
             }
-            let x: f64 = text.replace(',', ".").parse().map_err(|_| format("cam_panel.not_a_number", &[("field", tr(n.label))]))?;
+            let x: f64 = text.replace(',', ".").parse().map_err(|_| tr!("cam_panel.not_a_number", field = tr_by_id(n.label)))?;
             set(&mut job, n.path, json!(x));
         }
         set(&mut job, &["stock", "material"], json!(MATERIALS.get(self.material).copied().unwrap_or("steel")));
         set(&mut job, &["post", "coolant"], json!(COOLANTS.get(self.coolant).copied().unwrap_or("off")));
         if self.body.trim().is_empty() {
-            return Err(tr("cam_panel.no_part").to_string());
+            return Err(tr!("cam_panel.no_part").to_string());
         }
         let mut part = job["part"].as_object().cloned().unwrap_or_default();
         part.insert("design".into(), json!(self.design));
@@ -161,7 +161,7 @@ impl LathePanel {
         let mut threads = Vec::new();
         for t in &self.threads {
             let z = |s: &str, label: &str| -> Result<f64, String> {
-                s.trim().replace(',', ".").parse().map_err(|_| format("cam_panel.not_a_number", &[("field", tr(label))]))
+                s.trim().replace(',', ".").parse().map_err(|_| tr!("cam_panel.not_a_number", field = tr_by_id(label)))
             };
             let mut o = Map::new();
             o.insert("designation".into(), json!(t.designation.trim()));
@@ -177,7 +177,7 @@ impl LathePanel {
     /// The part as the form names it.
     fn part_name(&self) -> String {
         if self.design.is_empty() {
-            format("cam_panel.in_open_design", &[("body", &self.body)])
+            tr!("cam_panel.in_open_design", body = &self.body)
         } else {
             let file = std::path::Path::new(&self.design).file_name().map_or(self.design.clone(), |f| f.to_string_lossy().into_owned());
             if self.body.is_empty() { file } else { format!("{file} · {}", self.body) }
@@ -195,40 +195,40 @@ pub enum LatheAsk {
 pub fn form(ui: &mut egui::Ui, d: &mut LathePanel) -> Option<LatheAsk> {
     let t = Tokens::get();
     let mut ask = None;
-    ui.label(RichText::new(tr("cam_panel.bar")).strong());
+    ui.label(RichText::new(tr!("cam_panel.bar")).strong());
     for (n, v) in NUMBERS.iter().zip(d.numbers.iter_mut()).take(BAR_NUMBERS) {
         if n.optional {
-            ui_kit::hint_row(ui, tr(n.label), v, tr("cam_panel.automatic"));
+            ui_kit::hint_row(ui, tr_by_id(n.label), v, tr!("cam_panel.automatic"));
         } else {
-            ui_kit::expr_row(ui, tr(n.label), v);
+            ui_kit::expr_row(ui, tr_by_id(n.label), v);
         }
     }
-    let materials: Vec<&str> = MATERIAL_LABELS.iter().map(|l| tr(l)).collect();
-    ui_kit::choice_row(ui, tr("cam_panel.material"), "sc_cam_lathe_material", &mut d.material, &materials);
+    let materials: Vec<&str> = MATERIAL_LABELS.iter().map(|l| tr_by_id(l)).collect();
+    ui_kit::choice_row(ui, tr!("cam_panel.material"), "sc_cam_lathe_material", &mut d.material, &materials);
 
     ui.separator();
-    ui.label(RichText::new(tr("cam_panel.part")).strong());
+    ui.label(RichText::new(tr!("cam_panel.part")).strong());
     ui.label(RichText::new(d.part_name()).color(t.text));
-    ui_kit::text_row(ui, tr("cam_panel.body"), &mut d.body, "");
-    let fronts: Vec<&str> = FRONT_LABELS.iter().map(|l| tr(l)).collect();
-    ui_kit::choice_row(ui, tr("cam_panel.front"), "sc_cam_lathe_front", &mut d.front, &fronts);
+    ui_kit::text_row(ui, tr!("cam_panel.body"), &mut d.body, "");
+    let fronts: Vec<&str> = FRONT_LABELS.iter().map(|l| tr_by_id(l)).collect();
+    ui_kit::choice_row(ui, tr!("cam_panel.front"), "sc_cam_lathe_front", &mut d.front, &fronts);
     ui.horizontal_wrapped(|ui| {
-        if ui_kit::button(ui, tr("cam_panel.choose_file"), ui_kit::Button::Normal).clicked() {
+        if ui_kit::button(ui, tr!("cam_panel.choose_file"), ui_kit::Button::Normal).clicked() {
             ask = Some(LatheAsk::ChooseFile);
         }
-        if ui_kit::button(ui, tr("cam_panel.use_open"), ui_kit::Button::Normal).clicked() {
+        if ui_kit::button(ui, tr!("cam_panel.use_open"), ui_kit::Button::Normal).clicked() {
             ask = Some(LatheAsk::UseOpen);
         }
     });
 
     ui.separator();
-    ui.label(RichText::new(tr("cam_panel.threads")).strong());
+    ui.label(RichText::new(tr!("cam_panel.threads")).strong());
     let mut remove = None;
     for (i, th) in d.threads.iter_mut().enumerate() {
-        ui_kit::text_row(ui, tr("cam_panel.thread_size"), &mut th.designation, "M12");
-        ui_kit::expr_row(ui, tr("cam_panel.thread_from"), &mut th.from);
-        ui_kit::expr_row(ui, tr("cam_panel.thread_to"), &mut th.to);
-        if ui_kit::button(ui, tr("cam_panel.remove"), ui_kit::Button::Normal).clicked() {
+        ui_kit::text_row(ui, tr!("cam_panel.thread_size"), &mut th.designation, "M12");
+        ui_kit::expr_row(ui, tr!("cam_panel.thread_from"), &mut th.from);
+        ui_kit::expr_row(ui, tr!("cam_panel.thread_to"), &mut th.to);
+        if ui_kit::button(ui, tr!("cam_panel.remove"), ui_kit::Button::Normal).clicked() {
             remove = Some(i);
         }
     }
@@ -237,17 +237,17 @@ pub fn form(ui: &mut egui::Ui, d: &mut LathePanel) -> Option<LatheAsk> {
     {
         d.threads.remove(i);
     }
-    if ui_kit::button(ui, tr("cam_panel.add_thread"), ui_kit::Button::Normal).clicked() {
+    if ui_kit::button(ui, tr!("cam_panel.add_thread"), ui_kit::Button::Normal).clicked() {
         d.threads.push(ThreadRow { designation: "M12".into(), ..ThreadRow::default() });
     }
 
     ui.separator();
-    ui.label(RichText::new(tr("cam_panel.strategy")).strong());
+    ui.label(RichText::new(tr!("cam_panel.strategy")).strong());
     for (n, v) in NUMBERS.iter().zip(d.numbers.iter_mut()).skip(BAR_NUMBERS) {
-        ui_kit::expr_row(ui, tr(n.label), v);
+        ui_kit::expr_row(ui, tr_by_id(n.label), v);
     }
-    let coolants: Vec<&str> = COOLANT_LABELS.iter().map(|l| tr(l)).collect();
-    ui_kit::choice_row(ui, tr("cam_panel.coolant"), "sc_cam_lathe_coolant", &mut d.coolant, &coolants);
+    let coolants: Vec<&str> = COOLANT_LABELS.iter().map(|l| tr_by_id(l)).collect();
+    ui_kit::choice_row(ui, tr!("cam_panel.coolant"), "sc_cam_lathe_coolant", &mut d.coolant, &coolants);
     ask
 }
 
@@ -257,12 +257,12 @@ fn report_lines(scene: &Value) -> Vec<(String, String)> {
     let sim = &scene["simulation"];
     let profile = if scene["part"]["exact"] == json!(true) { "cam_panel.profile_exact" } else { "cam_panel.profile_mesh" };
     vec![
-        (tr("cam_panel.profile").to_string(), tr(profile).to_string()),
-        (tr("cam_panel.gouge").to_string(), n(&sim["gouges"])),
-        (tr("cam_panel.left").to_string(), n(&sim["left"])),
-        (tr("cam_panel.rapid_hits").to_string(), n(&sim["rapid_hits"])),
-        (tr("cam_panel.jaw_hits").to_string(), sim["jaw_hits"].as_u64().unwrap_or(0).to_string()),
-        (tr("cam_panel.holder_hits").to_string(), n(&sim["holder_hits"])),
+        (tr!("cam_panel.profile").to_string(), tr(profile).to_string()),
+        (tr!("cam_panel.gouge").to_string(), n(&sim["gouges"])),
+        (tr!("cam_panel.left").to_string(), n(&sim["left"])),
+        (tr!("cam_panel.rapid_hits").to_string(), n(&sim["rapid_hits"])),
+        (tr!("cam_panel.jaw_hits").to_string(), sim["jaw_hits"].as_u64().unwrap_or(0).to_string()),
+        (tr!("cam_panel.holder_hits").to_string(), n(&sim["holder_hits"])),
     ]
 }
 
@@ -271,11 +271,11 @@ pub fn result(ui: &mut egui::Ui, d: &mut LathePanel, running: bool) {
     let t = Tokens::get();
     let Some(s) = d.result.as_mut() else {
         if !running {
-            ui_kit::status_line(ui, tr("cam_panel.press_simulate_lathe"), StatusTone::Dim);
+            ui_kit::status_line(ui, tr!("cam_panel.press_simulate_lathe"), StatusTone::Dim);
         }
         return;
     };
-    ui.label(RichText::new(tr("cam_panel.result")).strong());
+    ui.label(RichText::new(tr!("cam_panel.result")).strong());
     egui::Grid::new("sc_cam_lathe_report").num_columns(4).spacing([12.0, 4.0]).show(ui, |ui| {
         for (i, (label, value)) in report_lines(&s.scene).into_iter().enumerate() {
             ui.add(egui::Label::new(RichText::new(label).color(t.text_dim)).extend());
@@ -293,7 +293,7 @@ pub fn result(ui: &mut egui::Ui, d: &mut LathePanel, running: bool) {
         let k = (ui.available_width() / size.x.max(1.0)).min(PICTURE_HEIGHT / size.y.max(1.0)).min(1.0);
         ui.image((tex.id(), size * k));
     }
-    ui.label(RichText::new(tr("cam_panel.operations")).strong());
+    ui.label(RichText::new(tr!("cam_panel.operations")).strong());
     for op in s.scene["operations"].as_array().into_iter().flatten() {
         ui.label(format!("T{} {}", op["tool"].as_u64().unwrap_or(0), op["name"].as_str().unwrap_or("")));
     }
