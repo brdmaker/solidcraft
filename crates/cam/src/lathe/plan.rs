@@ -402,7 +402,9 @@ fn turn(t: &Turn) -> Turned {
                             let r = v.min(rho + step);
                             path.push([r, rl.z(g)]);
                             top_reached = r;
-                            if v >= rho + step - 1e-9 {
+                            // up a whole step, or at the stock's surface (a drilled hole beyond a
+                            // counterbore): nothing more to climb
+                            if v >= rho + step - 1e-9 || v >= top - 1e-9 {
                                 break;
                             }
                         }
@@ -431,8 +433,9 @@ fn turn(t: &Turn) -> Turned {
             let g = ((z - rl.z0) / rl.dz).round();
             if g.is_finite() && g >= 0.0 { rl.at(g as usize) - rough.nose_radius } else { f64::NEG_INFINITY }
         };
-        // where the bar's surface stands (a blind bore's end): no deeper
-        let solid = |g: usize| fr.at(g) > t.top + rn + 1e-6;
+        // where the bar's surface stands (a blind bore's end, or the hole as drilled beyond a
+        // counterbore): no deeper
+        let solid = |g: usize| fr.at(g) >= t.top + rn - 1e-6;
         let g_from = ((t.from - fr.z0) / fr.dz).ceil().max(0.0) as usize;
         let g_end = (0..=g_front).rev().find(|&g| solid(g)).map_or(0, |g| g + 1).max(g_from);
         let gap = (g_end..=g_front)
@@ -540,11 +543,14 @@ pub struct Scope {
     /// this much of its far end (`stock.in_chuck`, from the part's chuck end): no bar, no
     /// stick-out check.
     pub second_side: bool,
+    /// How deep from the front the drill must go full width: the rest of the bore is already
+    /// drilled from the other end (none: as the profile says).
+    pub bore_depth: Option<f64>,
 }
 
 impl Default for Scope {
     fn default() -> Self {
-        Scope { outside: true, bore: true, part_off: true, back_extra: 0.0, second_side: false }
+        Scope { outside: true, bore: true, part_off: true, back_extra: 0.0, second_side: false, bore_depth: None }
     }
 }
 
@@ -643,7 +649,17 @@ pub fn plan_with(job: &LatheJob, profile: Profile, scope: &Scope) -> Result<Lath
         }
     }
     if let Some((a, _)) = open {
-        let smallest = (a..n_samples).filter_map(|i| profile.id.get(i)).copied().fold(f64::INFINITY, f64::min);
+        // a blind bore's floor narrowing steadily to the axis (a drill's point): the samples from
+        // its tip up to where the bore stops widening; the drill is chosen by the bore above it
+        let id_at = |i: usize| profile.id.get(i).copied().unwrap_or(0.0);
+        let mut k = a;
+        if a > 0 {
+            while k + 1 < n_samples && id_at(k + 1) > id_at(k) + 1e-9 {
+                k += 1;
+            }
+        }
+        let cone = (a > 0 && k > a).then(|| (id_at(k), (k - a) as f64 * profile.dz));
+        let smallest = (k..n_samples).filter_map(|i| profile.id.get(i)).copied().fold(f64::INFINITY, f64::min);
         let turret = &job.machine.turret;
         let drill = job
             .tools
@@ -664,7 +680,17 @@ pub fn plan_with(job: &LatheJob, profile: Profile, scope: &Scope) -> Result<Lath
                 let through = a == 0;
                 // the point's tip, in work Z
                 let mut bottom = if through { -l - back - tip - 0.5 } else { a as f64 * profile.dz - l };
-                if !through {
+                // only to meet the bore drilled from the other end
+                let meets = scope.bore_depth.is_some_and(|d| -d - tip > bottom);
+                if let Some(d) = scope.bore_depth.filter(|_| meets) {
+                    bottom = -d - tip;
+                }
+                // a floor that is the drill's own point (its radius and angle) is drilled to size
+                let drilled_floor = cone.is_some_and(|(rc, len)| {
+                    let angle = 2.0 * (rc / len.max(1e-9)).atan().to_degrees();
+                    (rc - hole).abs() <= 2.0 * super::profile::MESH_TOL + profile.dz && (angle - d.point_angle()).abs() <= 1.0
+                });
+                if !through && !drilled_floor && !meets {
                     warnings.push(format!("the blind bore's floor at Z{:.3} is left with the drill's {}° point", bottom, d.point_angle()));
                 }
                 // no deeper than its holder lets it: the holder keeps clear of the front face
@@ -673,7 +699,11 @@ pub fn plan_with(job: &LatheJob, profile: Profile, scope: &Scope) -> Result<Lath
                 {
                     bottom = clr - h.z[0];
                     let full = -bottom - tip;
-                    let want = if through { l } else { l - a as f64 * profile.dz };
+                    let want = match scope.bore_depth.filter(|_| meets) {
+                        Some(d) => d,
+                        None if through => l,
+                        None => l - a as f64 * profile.dz,
+                    };
                     if full < want - 1e-6 {
                         warnings.push(format!(
                             "Z {:.3} to {:.3}: T{} stands {} out of its holder: drilled only to Z{bottom:.3}, the bore left solid beyond",
@@ -825,7 +855,15 @@ pub fn plan_with(job: &LatheJob, profile: Profile, scope: &Scope) -> Result<Lath
     {
         let w = bl.blade_width();
         let k = |z: f64| ((z / profile.dz).round().max(0.0) as usize).min(n_samples.saturating_sub(1));
-        let over = |zl: f64, f: &dyn Fn(usize) -> f64| (k(zl)..=k(zl + w)).map(f).fold(f64::NEG_INFINITY, f64::max);
+        // the samples strictly under the blade from `zl` to `zl + w`: at its edges the profile may
+        // stand at a groove's wall, which the blade only touches (a groove as wide as the blade)
+        let under = |zl: f64| {
+            let last = n_samples.saturating_sub(1);
+            let a = (((zl + 1e-6) / profile.dz).ceil().max(0.0) as usize).min(last);
+            let b = (((zl + w - 1e-6) / profile.dz).floor().max(0.0) as usize).min(last);
+            if a <= b { a..=b } else { k(zl + w / 2.0)..=k(zl + w / 2.0) }
+        };
+        let over = |zl: f64, f: &dyn Fn(usize) -> f64| under(zl).map(f).fold(f64::NEG_INFINITY, f64::max);
         let od_at = |i: usize| profile.od.get(i).copied().unwrap_or(0.0);
         let mut mv: Vec<TipMove> = Vec::new();
         for (a, b, _) in &unreached {
@@ -873,9 +911,12 @@ pub fn plan_with(job: &LatheJob, profile: Profile, scope: &Scope) -> Result<Lath
                 }
                 mv.push(TipMove::Rapid([start, zt]));
                 mv.push(TipMove::Rapid([r_bar + clr, zt]));
+                // what is left: down to the plunge's bottom under the blade, and at its edges
+                // (a groove's walls, which it only touches) down to the profile there
                 for i in k(zl)..=k(zl + w) {
+                    let floor = bottom.max(od_at(i));
                     if let Some(v) = surface_now.get_mut(i) {
-                        *v = v.min(bottom);
+                        *v = v.min(floor);
                     }
                 }
             }

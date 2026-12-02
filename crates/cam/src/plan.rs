@@ -41,6 +41,10 @@ pub struct PartPlan {
     pub warnings: Vec<String>,
 }
 
+/// How far a region at the part's edge opens past its outline, mm: the largest end mill's
+/// radius in the libraries (Ø6) and a millimetre.
+const OPEN_EDGE: f64 = 4.0;
+
 /// What to cut and where the material starts.
 struct Ctx<'a> {
     f: &'a PartFeatures,
@@ -86,8 +90,25 @@ impl Ctx<'_> {
 
     /// The pocket to clear down to `z`: inside the outline, outside what is kept just above
     /// `z` (a floor at exactly `z` is the pocket's bottom, not material beside it).
+    /// The region to clear at height `z`: inside the outline, less what is kept there; and where
+    /// it reaches the outline (a step down at the part's edge), a band outside it too, so the
+    /// cutter clears right up to the edge and its corners. Outside the outline is the sheet's
+    /// stock the profile cuts away anyway; the band stays within half the spacing to the next
+    /// part, and within [`OPEN_EDGE`].
     fn pocket(&self, z: f64) -> Result<Area> {
-        self.f.outline.difference(&self.keep(z + Z_EPS * 10.0)?)
+        let inside = self.f.outline.difference(&self.keep(z + Z_EPS * 10.0)?)?;
+        let band = OPEN_EDGE.min(self.job.nest.spacing / 2.0);
+        if inside.is_empty() || band <= PATH_TOL {
+            return Ok(inside);
+        }
+        // the region grown by the band, outside the outline: next to where it meets the outline
+        // (and round the part's corners there); joined to the region along the outline, with no
+        // seam left between them
+        let open = inside.offset(band, PATH_TOL)?.difference(&self.f.outline)?;
+        if open.is_empty() {
+            return Ok(inside);
+        }
+        inside.union(&open)?.closed(PATH_TOL * 2.0)
     }
 }
 
@@ -541,7 +562,8 @@ pub fn plan_part(f: &PartFeatures, job: &Job, label: &str) -> Result<PartPlan> {
             if allowed.is_empty() && !pocket.is_empty() {
                 cx.warn(format!("{label}: a pocket at z {z:.3} is narrower than T{} (Ø{}) can finish", t.number, t.diameter));
             }
-            unreached_corners(&pocket, &allowed, rt, z, &mut corners)?;
+            // only what would be left on the part: the region opened past its outline is the sheet's
+            unreached_corners(&pocket.intersection(&cx.f.outline)?, &allowed, rt, z, &mut corners)?;
             // the wall passes, each leaving less, the last none
             let mut wb = PathBuilder::new(cx.h, [0.0, 0.0]);
             for left in st.wall_passes.iter().copied().chain([0.0]) {
@@ -977,10 +999,30 @@ fn contour_and_separate(cx: &mut Ctx, ops: &mut Vec<Operation>, ramp: f64) -> Re
     }
     let outside: Vec<Ring> = cx.f.outline.offset(rt, PATH_TOL)?.shapes.iter().filter_map(|sh| sh.first().cloned()).collect();
     let mut inside: Vec<Ring> = Vec::new();
+    // cutouts too narrow for the profile tool: through their skin with the largest flat end mill
+    // that fits, after the rest
+    let mut narrow: Vec<(Tool, Vec<Ring>)> = Vec::new();
     for c in &cx.f.cutouts {
         let hole = Area::union_of(&[c.ring.iter().rev().copied().collect()])?;
         let path = hole.offset(-rt, PATH_TOL)?;
         if path.is_empty() {
+            let mut smaller: Vec<&Tool> = cx.job.tools.iter().filter(|o| o.kind == crate::job::ToolKind::Flat && o.diameter < t.diameter).collect();
+            smaller.sort_by(|a, b| b.diameter.total_cmp(&a.diameter));
+            let mut fitted = None;
+            for o in smaller {
+                let p = hole.offset(-o.diameter / 2.0, PATH_TOL)?;
+                if !p.is_empty() {
+                    fitted = Some((o.clone(), p.shapes.iter().filter_map(|sh| sh.first().map(climb_inside)).collect::<Vec<Ring>>()));
+                    break;
+                }
+            }
+            if let Some((o, rings)) = fitted {
+                match narrow.iter_mut().find(|(n, _)| n.number == o.number) {
+                    Some((_, rs)) => rs.extend(rings),
+                    None => narrow.push((o, rings)),
+                }
+                continue;
+            }
             cx.warn(format!(
                 "{}: the cutout at ({:.3}, {:.3}) is narrower than T{} (Ø{}): its skin is not cut through",
                 cx.label,
@@ -1054,6 +1096,26 @@ fn contour_and_separate(cx: &mut Ctx, ops: &mut Vec<Operation>, ramp: f64) -> Re
     let step = cx.job.strategy.cut_out.skin_stepdown;
     // through to the spoilboard allowance, or down to a thin skin left to hold the parts
     let last = if cx.job.strategy.cut_out.final_skin > 0.0 { cx.f.bottom_z + cx.job.strategy.cut_out.final_skin } else { cx.through };
+    // the narrow cutouts' skins first, each with its tool, while the part is still held round
+    // its outline
+    for (o, rings) in &narrow {
+        let mut from = skin_top;
+        for z in levels(skin_top, &[last], step.min(o.stepdown())) {
+            let mut b = PathBuilder::new(cx.h, [0.0, 0.0]);
+            for r in rings {
+                let start = nearest_vertex(r, [b.at[0], b.at[1]]);
+                let Some(&p) = r.get(start) else { continue };
+                b.travel_to(p, from);
+                b.line([p[0], p[1], from], o.plunge);
+                b.ramp_ring(r, start, z, ramp, o.feed, o.plunge);
+                b.up();
+            }
+            if !b.moves.is_empty() {
+                ops.push(cx.op(OpKind::Separation, "separation (narrow cutouts)", o, b.moves));
+            }
+            from = z;
+        }
+    }
     for z in levels(skin_top, &[last], step) {
         let mut b = PathBuilder::new(cx.h, [0.0, 0.0]);
         for r in outside.iter().chain(&inside) {

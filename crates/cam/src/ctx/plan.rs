@@ -84,7 +84,7 @@ pub fn plan(job: &CtxJob, body: &Body) -> Result<CtxPlan> {
     let mut side1 = crate::lathe::plan::plan_with(
         &job1,
         p1.clone(),
-        &Scope { outside: true, bore: true, part_off: true, back_extra: job.stock.back_allowance, second_side: false },
+        &Scope { outside: true, bore: true, part_off: true, back_extra: job.stock.back_allowance, second_side: false, bore_depth: None },
     )?;
     // parting with spindle 2 following: a fixed speed, under the transfer's limit
     let bar = job.stock.diameter;
@@ -96,17 +96,35 @@ pub fn plan(job: &CtxJob, body: &Body) -> Result<CtxPlan> {
         return Err(CamError::Invalid(format!("the part can't be parted off on side 1: {}", side1.warnings.join("; "))));
     }
     // through the part on side 1: nothing left of the bore for side 2
-    let through = side1.ops.iter().filter(|o| o.kind == LatheOpKind::Drilling).flat_map(|o| o.moves.iter()).any(|m| match m {
-        TipMove::Feed(p) => p[1] <= -l - job.stock.back_allowance - 1e-6,
-        _ => false,
-    });
+    // how deep side 1 drilled full width (the deepest feed less the drill's point)
+    let drilled1 = side1
+        .ops
+        .iter()
+        .filter(|o| o.kind == LatheOpKind::Drilling)
+        .flat_map(|o| {
+            let tip = job1.tool(o.tool).map_or(0.0, |t| t.diameter.unwrap_or(0.0) / 2.0 / (t.point_angle().to_radians() / 2.0).tan());
+            o.moves.iter().filter_map(move |m| match m {
+                TipMove::Feed(p) => Some(-p[1] - tip),
+                _ => None,
+            })
+        })
+        .fold(0.0, f64::max);
+    let through = drilled1 >= l + job.stock.back_allowance - 1e-6;
     let bored_on_1 = p1.id.first().copied().unwrap_or(0.0) > 0.0;
     let open_back = p2.id.last().copied().unwrap_or(0.0) > 0.0;
     let job2 = job.side_job(2, grip)?;
     let side2 = crate::lathe::plan::plan_with(
         &job2,
         p2,
-        &Scope { outside: false, bore: open_back && !(through && bored_on_1), part_off: false, back_extra: 0.0, second_side: true },
+        &Scope {
+            outside: false,
+            bore: open_back && !(through && bored_on_1),
+            part_off: false,
+            back_extra: 0.0,
+            second_side: true,
+            // a bore side 1 drilled part of the way: side 2 drills to meet it, 1 mm into it
+            bore_depth: (bored_on_1 && drilled1 > 0.0).then(|| (l + job.stock.back_allowance - drilled1 + 1.0).max(1.0)),
+        },
     )?;
     for w in &side1.warnings {
         warnings.push(format!("side 1: {w}"));

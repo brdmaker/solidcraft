@@ -86,6 +86,18 @@ pub fn read_envelope(body: &Body, front: Front) -> Result<Profile> {
     let faces = turned_faces(body, front, true)?.map(|f| f.0).unwrap_or_default();
     let tol = 2.0 * MESH_TOL + 1e-6;
     let n = p.id.len();
+    // a sample in a face's plane (a slot's floor, a step) reads no bore from the mesh: between two
+    // that read one, it is the bore's (a wall no thicker than a sample is no wall)
+    for i in 1..n.saturating_sub(1) {
+        let (a, c) = (p.id.get(i - 1).copied().unwrap_or(0.0), p.id.get(i + 1).copied().unwrap_or(0.0));
+        if let Some(d) = p.id.get_mut(i)
+            && *d <= 0.0
+            && a > 0.0
+            && c > 0.0
+        {
+            *d = a.min(c);
+        }
+    }
     // on a face of revolution: a turned bore
     let turned: Vec<bool> = (0..n)
         .map(|i| {
@@ -117,6 +129,17 @@ pub fn read_envelope(body: &Body, front: Front) -> Result<Profile> {
             if let Some(d) = p.id.get_mut(k) {
                 *d = if bore > 0.0 && *d >= bore - tol { bore } else { 0.0 };
             }
+        }
+    }
+    // an end sample lies in its end face's plane, which says nothing of a bore there: a bore
+    // reaching the sample next to it goes on through the face (no wall closes it at the face)
+    for (end, next) in [(0, 1), (n.saturating_sub(1), n.saturating_sub(2))] {
+        let inner = p.id.get(next).copied().unwrap_or(0.0);
+        if let Some(d) = p.id.get_mut(end)
+            && *d <= 0.0
+            && inner > 0.0
+        {
+            *d = inner;
         }
     }
     Ok(p)

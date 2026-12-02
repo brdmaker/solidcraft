@@ -169,8 +169,10 @@ fn pieces(a: &Area, min_area: f64, min_thickness: f64) -> Vec<Piece> {
             let one = Area { shapes: vec![sh.clone()] };
             let area = one.area();
             let (lo, hi) = one.bounds()?;
-            // and thicker on average than the paths' round-off along it
-            let thick = area / (hi[0] - lo[0]).max(1e-9) > min_thickness;
+            // and thicker on average than the paths' round-off along its length: along the axis
+            // for a strip on a diameter, along the radius for one standing on a shoulder or a
+            // groove's wall
+            let thick = area / (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1e-9) > min_thickness;
             (area > min_area && thick).then_some(Piece { z: [lo[0], hi[0]], diameter: [2.0 * lo[1], 2.0 * hi[1]], area })
         })
         .collect();

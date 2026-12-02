@@ -19,6 +19,7 @@ pub mod region;
 pub mod remaining;
 pub mod scene;
 pub mod sim;
+pub mod testparts;
 pub mod toolpath;
 
 /// What went wrong while planning a job.
