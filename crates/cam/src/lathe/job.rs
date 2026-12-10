@@ -4,6 +4,7 @@
 //! that faces the chuck to its front face; in the program's (work) frame Z0 is the finished front
 //! face and the part lies at negative Z, X is a diameter (G7).
 
+use cad_geom::det::DetMath;
 use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
@@ -240,7 +241,7 @@ impl Holder {
             [(c.abs() - half).max(0.0), c.abs() + half]
         } else {
             let near = if x0 <= 0.0 && x1 >= 0.0 { 0.0 } else { x0.abs().min(x1.abs()) };
-            [near, x0.abs().max(x1.abs()).hypot(self.height / 2.0)]
+            [near, x0.abs().max(x1.abs()).det_hypot(self.height / 2.0)]
         }
     }
 }

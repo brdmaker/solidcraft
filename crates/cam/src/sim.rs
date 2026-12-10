@@ -12,6 +12,7 @@
 //! target of the cell and its neighbours, and material is left only if it stands above their
 //! highest.
 
+use cad_geom::det::DetMath;
 use schemars::JsonSchema;
 use serde::Serialize;
 use solidcore_record::Vec3;
@@ -177,7 +178,7 @@ pub(crate) fn cutter(job: &Job, n: u32) -> Result<Cutter> {
     let t = job.tool(n).ok_or_else(|| CamError::Invalid(format!("simulation: no tool T{n}")))?;
     let cone = match t.kind {
         ToolKind::Flat => 0.0,
-        ToolKind::Drill | ToolKind::Chamfer => 1.0 / (t.tip_angle().to_radians() / 2.0).tan(),
+        ToolKind::Drill | ToolKind::Chamfer => 1.0 / (t.tip_angle().to_radians() / 2.0).det_tan(),
     };
     Ok(Cutter { r: t.diameter / 2.0, cone })
 }
@@ -213,7 +214,7 @@ pub(crate) fn sweep_in(map: &mut HeightMap, c: Cutter, a: [f64; 3], b: [f64; 3],
                 (0.0, 1.0)
             } else {
                 let tc = (px * ux + py * uy) / uu;
-                let d2 = (px - tc * ux).powi(2) + (py - tc * uy).powi(2);
+                let d2 = (px - tc * ux).det_powi(2) + (py - tc * uy).det_powi(2);
                 if d2 > r * r {
                     continue;
                 }
@@ -225,7 +226,7 @@ pub(crate) fn sweep_in(map: &mut HeightMap, c: Cutter, a: [f64; 3], b: [f64; 3],
                 (t0, t1)
             };
             let z_at = |t: f64| {
-                let d = (px - t * ux).hypot(py - t * uy);
+                let d = (px - t * ux).det_hypot(py - t * uy);
                 a[2] + t * uz + c.rise(d + pad)
             };
             let low = if c.cone == 0.0 {
@@ -261,22 +262,22 @@ pub(crate) fn pieces(from: [f64; 3], m: &Move, sag: f64) -> Vec<([f64; 3], [f64;
     match m {
         Move::Rapid { to } | Move::Line { to, .. } => vec![(from, *to)],
         Move::Arc { to, center, ccw, .. } => {
-            let r = (from[0] - center[0]).hypot(from[1] - center[1]);
-            let a0 = (from[1] - center[1]).atan2(from[0] - center[0]);
-            let a1 = (to[1] - center[1]).atan2(to[0] - center[0]);
+            let r = (from[0] - center[0]).det_hypot(from[1] - center[1]);
+            let a0 = (from[1] - center[1]).det_atan2(from[0] - center[0]);
+            let a1 = (to[1] - center[1]).det_atan2(to[0] - center[0]);
             let tau = std::f64::consts::TAU;
             let mut sweep = if *ccw { (a1 - a0).rem_euclid(tau) } else { -(a0 - a1).rem_euclid(tau) };
             if sweep.abs() < 1e-9 {
                 sweep = if *ccw { tau } else { -tau };
             }
-            let step = if r > sag { 2.0 * (1.0 - sag / r).clamp(-1.0, 1.0).acos() } else { tau };
+            let step = if r > sag { 2.0 * (1.0 - sag / r).clamp(-1.0, 1.0).det_acos() } else { tau };
             let n = ((sweep.abs() / step.max(1e-3)).ceil() as usize).clamp(1, 100_000);
             let mut out = Vec::with_capacity(n);
             let mut prev = from;
             for k in 1..=n {
                 let t = k as f64 / n as f64;
                 let a = a0 + sweep * t;
-                let p = if k == n { *to } else { [center[0] + r * a.cos(), center[1] + r * a.sin(), from[2] + (to[2] - from[2]) * t] };
+                let p = if k == n { *to } else { [center[0] + r * a.det_cos(), center[1] + r * a.det_sin(), from[2] + (to[2] - from[2]) * t] };
                 out.push((prev, p));
                 prev = p;
             }
@@ -316,7 +317,7 @@ fn run_with(map: &mut HeightMap, mut allowed: Option<&mut HeightMap>, job: &Job,
             for (a, b) in pieces(start, m, sag) {
                 let depth = sweep(map, c, a, b);
                 cut = cut.max(depth);
-                length += (0..3).map(|k| (b[k] - a[k]).powi(2)).sum::<f64>().sqrt();
+                length += (0..3).map(|k| (b[k] - a[k]).det_powi(2)).sum::<f64>().sqrt();
                 if matches!(m, Move::Rapid { .. }) && depth > 0.01 && hits.len() < 50 {
                     hits.push(RapidHit { operation: op.name.clone(), at: b, depth });
                 }

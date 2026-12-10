@@ -10,6 +10,7 @@
 //! its tools as a LinuxCNC lathe tool table in millweb's format (orientation, angles, nose,
 //! insert), offsets left to touching off.
 
+use cad_geom::det::DetMath;
 use schemars::JsonSchema;
 use serde::Serialize;
 use solidcore_record::Vec3;
@@ -189,7 +190,7 @@ impl LatheSceneFiles {
 /// The surface of the half section `area` ([z, r] in work coordinates) revolved about Z.
 pub fn revolve(area: &Area) -> Vec<[Vec3; 3]> {
     let mut tris = Vec::new();
-    let ang: Vec<(f64, f64)> = (0..=SEGMENTS).map(|k| (std::f64::consts::TAU * k as f64 / SEGMENTS as f64).sin_cos()).collect();
+    let ang: Vec<(f64, f64)> = (0..=SEGMENTS).map(|k| (std::f64::consts::TAU * k as f64 / SEGMENTS as f64).det_sin_cos()).collect();
     for shape in &area.shapes {
         for (h, ring) in shape.iter().enumerate() {
             // the material lies inside the first ring and outside the others: the outward side of
@@ -407,7 +408,7 @@ pub fn describe(job: &LatheJob, plan: &LathePlan, report: &LatheSimReport) -> La
             for m in &op.moves {
                 let q = m.to();
                 if let Some(a) = at {
-                    let d = (q[0] - a[0]).hypot(q[1] - a[1]);
+                    let d = (q[0] - a[0]).det_hypot(q[1] - a[1]);
                     if matches!(m, TipMove::Rapid(_)) { rapid += d } else { fed += d }
                 }
                 at = Some(q);

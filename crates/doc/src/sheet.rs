@@ -10,8 +10,9 @@
 //! face of its body was made for (`face_names`). The `sheet:` face names designs saved before
 //! keep ([`sheet_face_name`]) are read here too; no sheet names a face so now.
 
+use cad_geom::det::DetMath;
+use cad_values::{Loop2, Region2, Seg2, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
-use solidcore_record::{Loop2, Region2, Seg2, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::{Aabb2, Ring};
 
@@ -642,9 +643,9 @@ impl HeightFrom {
     /// `radius` and `thickness`: the smallest height that fits (a flange with no leg).
     pub fn before_leg(self, angle: f64, radius: f64, thickness: f64) -> f64 {
         match self {
-            Self::Outer => (radius + thickness) * (angle / 2.0).tan(),
-            Self::Inner => radius * (angle / 2.0).tan(),
-            Self::Tangent if angle <= std::f64::consts::FRAC_PI_2 => (radius + thickness) * (angle / 2.0).tan(),
+            Self::Outer => (radius + thickness) * (angle / 2.0).det_tan(),
+            Self::Inner => radius * (angle / 2.0).det_tan(),
+            Self::Tangent if angle <= std::f64::consts::FRAC_PI_2 => (radius + thickness) * (angle / 2.0).det_tan(),
             Self::Tangent => radius + thickness,
         }
     }
@@ -691,8 +692,9 @@ pub struct SheetPerforation {
     pub margin: f64,
     pub square: bool,
     /// The grid runs from the flat's right edge instead of its left: the field of a mirrored
-    /// copy, whose holes are the mirror image of its source's.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    /// copy, whose holes are the mirror image of its source's. A field saved without it runs
+    /// from the left: that is how every field is written while this is false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_right: bool,
     /// The field's outline in the flat: holes only inside these regions, margin clear of their
     /// edges, on a grid that starts from their bounding box. None: the whole flat.
@@ -758,6 +760,38 @@ impl BendInfo {
     pub fn included_angle_deg(&self) -> f64 {
         AngleDisplay::Included.of(self.angle_deg)
     }
+
+    /// The bend's note, `B1 UP 90° R2.5`: its number, direction, angle as `display` reads it and
+    /// inner radius, times `scale` (a drawing's units per mm) with at most `digits` decimals. The
+    /// one text a flat pattern's DXF and the folded sheet's bend notes both show.
+    pub fn note(&self, display: AngleDisplay, scale: f64, digits: usize) -> String {
+        format!(
+            "B{} {} {}° R{}",
+            self.index,
+            if self.up { "UP" } else { "DOWN" },
+            compact_number(display.of(self.angle_deg), 3),
+            compact_number(self.radius * scale, digits)
+        )
+    }
+}
+
+/// A number as a note shows it: at most `digits` decimals, none when they are zeros (`90`, `2.5`).
+pub fn compact_number(v: f64, digits: usize) -> String {
+    let t = format!("{v:.digits$}");
+    let t = t.trim_end_matches('0').trim_end_matches('.');
+    if t.is_empty() || t == "-0" { "0".into() } else { t.into() }
+}
+
+/// A bend of the flat ([`BendInfo`]) where the folded sheet has it: the point in the middle of
+/// its line on the sheet's surface round the bend, and the bend's axis. Read from the sheet's
+/// own fold, so a note placed there stays on the bend as the sheet changes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FoldedBend {
+    pub info: BendInfo,
+    /// The middle of the bend's line, on the sheet's surface round the bend (design coordinates).
+    pub at: Vec3,
+    /// A point of the bend's axis and its unit direction.
+    pub axis: (Vec3, Vec3),
 }
 
 /// Whether every segment of `lp` lies on one of `curves` (its ends and its middle, within
@@ -808,6 +842,13 @@ impl Letters {
 /// `sheet:<body>:<panel>:<top|bottom>`. No sheet names a face so now (a sheet made from surfaces
 /// reports what each face of its body was made for, and the model names the face, #7990), so such
 /// a name finds no face: a sketch attached by one has lost its face.
+/// Why `body` is refused by a sheet metal command or feature: it is no sheet metal body, and a
+/// plain solid of even thickness (modelled or imported) becomes one with Recognize Sheet Metal
+/// (#29495), so the refusal says so instead of reading as a fault of the command.
+pub fn not_sheet_metal(body: &str) -> String {
+    format!("`{body}` is not a sheet metal body; a solid of even thickness becomes one with Recognize Sheet Metal (sheet.recognize)")
+}
+
 pub fn sheet_face_name(body: &str, face: &str) -> String {
     format!("sheet:{body}:{face}")
 }
@@ -838,11 +879,29 @@ pub fn split_sheet_face_name(name: &str) -> Option<(&str, &str)> {
 /// from surfaces (#6748), the model's name for the edge of its body at a free edge of the sheet
 /// (`<face A>|<face B>`, #7990), as every feature's edges are named.
 pub fn sheet_edge_names(st: &crate::ModelState, pts: &[Vec3]) -> Vec<String> {
+    sheet_edge_names_in(st, pts, |_| true)
+}
+
+/// Persistent names of free sheet edges at `pts`, restricted to `body` when named, else preferring
+/// sheets owned by `owner` before any subcomponent within `owner` (#25467). Sheets outside `owner`
+/// (hidden or inactive sibling/parent components) never match.
+pub fn sheet_edge_names_for(doc: &crate::Document, st: &crate::ModelState, body: &Option<crate::BodyName>, owner: u64, pts: &[Vec3]) -> Vec<String> {
+    if let Some(name) = body {
+        return sheet_edge_names_in(st, pts, |s| &s.body == name);
+    }
+    let exact = sheet_edge_names_in(st, pts, |s| st.body(&s.body).is_some_and(|b| doc.model_body_component(b) == owner));
+    if exact.iter().any(|n| !n.is_empty()) {
+        return exact;
+    }
+    sheet_edge_names_in(st, pts, |s| st.body(&s.body).is_some_and(|b| doc.component_within(doc.model_body_component(b), owner)))
+}
+
+fn sheet_edge_names_in(st: &crate::ModelState, pts: &[Vec3], allowed: impl Fn(&crate::SurfaceSheet) -> bool) -> Vec<String> {
     pts.iter()
         .map(|p| {
             st.surface_sheets
                 .iter()
-                .filter(|s| !s.unfolded)
+                .filter(|s| !s.unfolded && allowed(s))
                 .find_map(|s| {
                     s.free_edge_at(*p).ok().flatten()?;
                     let b = st.body(&s.body)?;

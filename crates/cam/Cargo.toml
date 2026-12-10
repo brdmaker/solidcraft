@@ -8,7 +8,15 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["solidcore"]
+# solidcore, the kernel we ship (crates/kernel's `solidcore`). The CAM reads parts through it,
+# so engine and ui-egui only take this crate with their own `solidcore` feature: the kernel stub
+# build (`cargo xtask kernel-stub`, docs/design/kernel-layer.md §3) has no CAM
+solidcore = ["solidcraft-kernel/solidcore"]
+
 [dependencies]
+cad-geom = { workspace = true }
 solidcore-record = { workspace = true }
 solidcraft-geom = { workspace = true }
 solidcraft-kernel = { workspace = true }

@@ -13,6 +13,7 @@
 //!   few live-tool features drawn from cross holes, keyways, a hex, a slot and a hole circle on the
 //!   front, flats and a pocket on the back).
 
+use cad_geom::det::DetMath;
 use std::f64::consts::PI;
 
 use serde::Serialize;
@@ -330,7 +331,7 @@ fn turned_shaft(rng: &mut Rng, body_name: &str) -> Result<Built> {
         let bd = if r_front >= 7.5 { rng.pick(&[5.0, 8.0]).unwrap_or(5.0) } else { 5.0 };
         let depth = rng.stepped(l / 3.0, l * 0.7, 1.0).min(28.0);
         // a drilled hole: full width `depth` deep, the drill's 118° point below
-        let tip = bd / 2.0 / (59.0_f64).to_radians().tan();
+        let tip = bd / 2.0 / (59.0_f64).to_radians().det_tan();
         pts.extend([[bd / 2.0, l], [bd / 2.0, l - depth], [0.0, l - depth - tip]]);
         bore = Some(json!({"diameter": bd, "depth": depth, "point_deg": 118}));
     } else {
@@ -431,7 +432,7 @@ fn turn_mill(rng: &mut Rng, body_name: &str) -> Result<Built> {
                 let depth = rng.stepped(4.0, (l - zf).min(12.0), 1.0);
                 for k in 0..n {
                     let a = 2.0 * PI * k as f64 / n as f64;
-                    b = cut(b, &zcyl(pr * a.cos(), pr * a.sin(), hd / 2.0, l - depth, l + 1.0)?)?;
+                    b = cut(b, &zcyl(pr * a.det_cos(), pr * a.det_sin(), hd / 2.0, l - depth, l + 1.0)?)?;
                 }
                 features.push(json!({"kind": "axial_holes", "side": "front", "diameter": hd, "count": n, "pcd": 2.0 * pr, "start_angle_deg": 0, "depth": depth, "floor_z": l - depth, "through": false}));
             }
@@ -642,12 +643,12 @@ pub fn missing_features(body: &Body, features: &Value) -> Vec<String> {
             "keyway" => plane([1.0, 0.0, 0.0], f(&feat["floor_radius"])) && cylinders([1.0, 0.0, 0.0], f(&feat["width"]) / 2.0).len() == 2,
             "hex" => feat["flat_angles_deg"].as_array().map(Vec::as_slice).unwrap_or_default().iter().all(|a| {
                 let t = f(a).to_radians();
-                plane([t.cos(), t.sin(), 0.0], f(&feat["across_flats"]) / 2.0)
+                plane([t.det_cos(), t.det_sin(), 0.0], f(&feat["across_flats"]) / 2.0)
             }),
             "axial_holes" => {
-                let c: Vec<Vec3> = cylinders([0.0, 0.0, 1.0], f(&feat["diameter"]) / 2.0).into_iter().filter(|q| q.x.hypot(q.y) > 1e-6).collect();
+                let c: Vec<Vec3> = cylinders([0.0, 0.0, 1.0], f(&feat["diameter"]) / 2.0).into_iter().filter(|q| q.x.det_hypot(q.y) > 1e-6).collect();
                 c.len() == feat["count"].as_u64().unwrap_or(0) as usize
-                    && c.iter().all(|q| (q.x.hypot(q.y) - f(&feat["pcd"]) / 2.0).abs() < 1e-6)
+                    && c.iter().all(|q| (q.x.det_hypot(q.y) - f(&feat["pcd"]) / 2.0).abs() < 1e-6)
                     && (feat["through"].as_bool().unwrap_or(false) || plane([0.0, 0.0, 1.0], f(&feat["floor_z"])))
             }
             "slot" => {
@@ -658,7 +659,7 @@ pub fn missing_features(body: &Body, features: &Value) -> Vec<String> {
                 feat["planes_y"].as_array().map(Vec::as_slice).unwrap_or_default().iter().all(|y| plane([0.0, f(y).signum(), 0.0], f(y).abs()))
             }
             "pocket" => {
-                let c: Vec<Vec3> = cylinders([0.0, 0.0, 1.0], f(&feat["width"]) / 2.0).into_iter().filter(|q| q.x.hypot(q.y) > 1e-6).collect();
+                let c: Vec<Vec3> = cylinders([0.0, 0.0, 1.0], f(&feat["width"]) / 2.0).into_iter().filter(|q| q.x.det_hypot(q.y) > 1e-6).collect();
                 let off = (f(&feat["length"]) - f(&feat["width"])) / 2.0;
                 plane([0.0, 0.0, -1.0], -f(&feat["floor_z"])) && c.len() == 2 && c.iter().all(|q| (q.x.abs() - off).abs() < 1e-6 && q.y.abs() < 1e-6)
             }

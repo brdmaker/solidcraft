@@ -2,6 +2,7 @@
 //! `tests/cam/features.json`: the features each part was designed with, written down when the
 //! parts were made. (The engine checks `cam.part.inspect` on the `.sc` designs.)
 
+use cad_geom::det::DetMath;
 use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 
@@ -183,7 +184,7 @@ fn check_part(part: &Value) {
                 assert_eq!(s["kind"], "countersink");
                 let (r, rc) = (f(&feat["diameter"]) / 2.0, f(&feat["cs_diameter"]) / 2.0);
                 // a cone of the given angle from the countersink diameter down to the hole's
-                let depth = (rc - r) / (f(&feat["cs_angle_deg"]) / 2.0).to_radians().tan();
+                let depth = (rc - r) / (f(&feat["cs_angle_deg"]) / 2.0).to_radians().det_tan();
                 assert!(has_step(s, "cone", rc, r, tz, tz - depth), "{name}: countersink Ø{} at {}: {s:#}", 2.0 * rc, feat["center"]);
                 assert!(has_step(s, "cylinder", r, r, tz - depth, f(&feat["to_z"])), "{s:#}");
                 assert!(near(f(&s["diameter"]), 2.0 * r, 1e-6) && s["through"] == true);
@@ -318,7 +319,7 @@ fn the_lathe_parts_are_turned_about_z_as_designed() {
         for (got, w) in [(lo.x, -d / 2.0), (hi.x, d / 2.0), (lo.y, -d / 2.0), (hi.y, d / 2.0), (lo.z, 0.0), (hi.z, length)] {
             assert!((got - w).abs() < 0.01, "{name}: box {lo:?} {hi:?}, want Ø{d} × {length}");
         }
-        let on_axis = |q: solidcore_record::Vec3| q.x.hypot(q.y) < 1e-6;
+        let on_axis = |q: solidcore_record::Vec3| q.x.det_hypot(q.y) < 1e-6;
         let along_z = |a: solidcraft_geom::UnitVec3| a.z.abs() > 1.0 - 1e-9;
         for i in 0..b.face_count() {
             let ok = match face_surface(b, i) {
@@ -403,12 +404,12 @@ fn the_turn_mill_parts_carry_their_milled_features() {
                 "keyway" => plane([1.0, 0.0, 0.0], f(&feat["floor_radius"])) && cylinders([1.0, 0.0, 0.0], f(&feat["width"]) / 2.0).len() == 2,
                 "hex" => feat["flat_angles_deg"].as_array().unwrap().iter().all(|a| {
                     let t = f(a).to_radians();
-                    plane([t.cos(), t.sin(), 0.0], f(&feat["across_flats"]) / 2.0)
+                    plane([t.det_cos(), t.det_sin(), 0.0], f(&feat["across_flats"]) / 2.0)
                 }),
                 "axial_holes" => {
                     let c = cylinders([0.0, 0.0, 1.0], f(&feat["diameter"]) / 2.0);
                     c.len() == feat["count"].as_u64().unwrap() as usize
-                        && c.iter().all(|q| (q.x.hypot(q.y) - f(&feat["pcd"]) / 2.0).abs() < 1e-6)
+                        && c.iter().all(|q| (q.x.det_hypot(q.y) - f(&feat["pcd"]) / 2.0).abs() < 1e-6)
                         && (feat["through"].as_bool().unwrap() || plane([0.0, 0.0, 1.0], f(&feat["floor_z"])))
                 }
                 "slot" => {
@@ -418,7 +419,7 @@ fn the_turn_mill_parts_carry_their_milled_features() {
                 "flats" => feat["planes_y"].as_array().unwrap().iter().all(|y| plane([0.0, f(y).signum(), 0.0], f(y).abs())),
                 "pocket" => {
                     // (not the bore, on the axis)
-                    let c: Vec<_> = cylinders([0.0, 0.0, 1.0], f(&feat["width"]) / 2.0).into_iter().filter(|q| q.x.hypot(q.y) > 1e-6).collect();
+                    let c: Vec<_> = cylinders([0.0, 0.0, 1.0], f(&feat["width"]) / 2.0).into_iter().filter(|q| q.x.det_hypot(q.y) > 1e-6).collect();
                     let off = (f(&feat["length"]) - f(&feat["width"])) / 2.0;
                     plane([0.0, 0.0, -1.0], -f(&feat["floor_z"]))
                         && c.len() == 2
@@ -547,8 +548,8 @@ fn countersinks_are_end_milled_first_and_holes_bored_last() {
     for m in &ops[0].moves {
         let to = m.end();
         if let Move::Arc { center, .. } = m {
-            let r = (to[0] - center[0]).hypot(to[1] - center[1]);
-            assert!(sinks.iter().any(|c| (c[0] - center[0]).hypot(c[1] - center[1]) < 1e-6), "an arc about {center:?}");
+            let r = (to[0] - center[0]).det_hypot(to[1] - center[1]);
+            assert!(sinks.iter().any(|c| (c[0] - center[0]).det_hypot(c[1] - center[1]) < 1e-6), "an arc about {center:?}");
             // never past the cone: at the arc's lower end, the tool's edge within the cone there
             let low = to[2].min(at[2]);
             assert!(r + 1.5 <= cone(low) + 1e-6, "at z {low} the edge is {} out, the cone {}", r + 1.5, cone(low));
@@ -560,7 +561,7 @@ fn countersinks_are_end_milled_first_and_holes_bored_last() {
     }
     for c in &sinks {
         let mine: Vec<(f64, f64)> =
-            flat.iter().filter(|(cc, ..)| (cc[0] - c[0]).hypot(cc[1] - c[1]) < 1e-6).map(|(_, z, r)| ((z * 1e6).round() / 1e6, *r)).collect();
+            flat.iter().filter(|(cc, ..)| (cc[0] - c[0]).det_hypot(cc[1] - c[1]) < 1e-6).map(|(_, z, r)| ((z * 1e6).round() / 1e6, *r)).collect();
         // roughed in the tool's 1.5 stepdown (1.6 deep: two steps, at 2.2 and 1.4), then finished
         // every 0.1 from the top: the finishing rings, the last 16 levels, in order, each with
         // the edge on the cone
@@ -576,7 +577,7 @@ fn countersinks_are_end_milled_first_and_holes_bored_last() {
     let bores = ops_of(&plan, OpKind::ThroughHole);
     for c in &sinks {
         let starts = bores.iter().flat_map(|o| &o.moves).any(|m| match m {
-            Move::Line { to, .. } => (to[0] - c[0]).hypot(to[1] - c[1]) < 0.21 && (to[2] - 3.0).abs() < 1e-9,
+            Move::Line { to, .. } => (to[0] - c[0]).det_hypot(to[1] - c[1]) < 0.21 && (to[2] - 3.0).abs() < 1e-9,
             _ => false,
         });
         assert!(starts, "the bore at {c:?} starts at z 3");
@@ -603,8 +604,8 @@ fn countersinks_are_end_milled_first_and_holes_bored_last() {
 /// offsets keeps the test quick.
 #[test]
 fn corners_too_sharp_for_the_finishing_tool_are_warned_about() {
-    let depth = |a_deg: f64| 1.5 * (1.0 / (a_deg.to_radians() / 2.0).sin() - 1.0);
-    let base = (30.0f64 / 15.0).atan().to_degrees();
+    let depth = |a_deg: f64| 1.5 * (1.0 / (a_deg.to_radians() / 2.0).det_sin() - 1.0);
+    let base = (30.0f64 / 15.0).det_atan().to_degrees();
     let want: Vec<([f64; 2], f64, f64)> = vec![
         ([-70.0, -50.0], 5.0, depth(90.0)),
         ([-30.0, -50.0], 5.0, depth(90.0)),
@@ -678,7 +679,7 @@ fn the_flange_is_planned_feature_by_feature() {
     let drills = ops_of(&plan, OpKind::Drilling);
     assert_eq!(drills.len(), 1);
     assert_eq!(drills[0].tool, 3);
-    let tip = 2.75 / 59f64.to_radians().tan();
+    let tip = 2.75 / 59f64.to_radians().det_tan();
     let mut centres = Vec::new();
     for m in drills[0].moves.iter().filter(|m| !matches!(m, Move::Rapid { .. })) {
         let Move::Drill { at, r, bottom, back, .. } = m else { panic!("only drilling cycles and rapids: {m:?}") };
@@ -705,7 +706,9 @@ fn the_flange_is_planned_feature_by_feature() {
         .moves
         .iter()
         .filter_map(|m| match m {
-            Move::Arc { to, center, .. } => Some((((to[0] - center[0]).hypot(to[1] - center[1]) * 1e6).round() / 1e6, (to[2] * 1e6).round() / 1e6)),
+            Move::Arc { to, center, .. } => {
+                Some((((to[0] - center[0]).det_hypot(to[1] - center[1]) * 1e6).round() / 1e6, (to[2] * 1e6).round() / 1e6))
+            }
             _ => None,
         })
         .collect();
@@ -734,7 +737,7 @@ fn the_flange_is_planned_feature_by_feature() {
 fn rounded_rect_dist(p: [f64; 2], hx: f64, hy: f64, r: f64) -> f64 {
     let qx = p[0].abs() - (hx - r);
     let qy = p[1].abs() - (hy - r);
-    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
+    qx.max(0.0).det_hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
 }
 
 /// The panel: the label recess roughed to 2.4 and finished at 2.2, the display cutout cleared
@@ -764,7 +767,7 @@ fn the_panel_is_planned_feature_by_feature() {
     let csk = cones
         .iter()
         .flat_map(|o| o.moves.iter())
-        .filter(|m| matches!(m, Move::Arc { to, center, .. } if ((to[0] - center[0]).hypot(to[1] - center[1]) - 1.4).abs() < 1e-6 && (to[2] - 1.1).abs() < 1e-6))
+        .filter(|m| matches!(m, Move::Arc { to, center, .. } if ((to[0] - center[0]).det_hypot(to[1] - center[1]) - 1.4).abs() < 1e-6 && (to[2] - 1.1).abs() < 1e-6))
         .count();
     assert_eq!(csk, 4, "four countersinks");
     assert_eq!(cones.len(), 2, "countersinks and the display's chamfer: {:?}", cones.iter().map(|o| &o.name).collect::<Vec<_>>());
@@ -785,12 +788,12 @@ fn no_operation_rapids_into_the_material() {
             for m in &op.moves {
                 let to = m.end();
                 match m {
-                    Move::Rapid { to } if (to[0] - at[0]).hypot(to[1] - at[1]) > 1e-9 => {
+                    Move::Rapid { to } if (to[0] - at[0]).det_hypot(to[1] - at[1]) > 1e-9 => {
                         assert!((at[2] - clearance).abs() < 1e-9 && (to[2] - clearance).abs() < 1e-9, "{}: rapid across at {at:?} → {to:?}", op.name);
                     }
                     Move::Drill { r, bottom, .. } => {
                         assert!(*r > f.top_z, "{}: a drilling cycle starts at {r}, inside the part (top {})", op.name, f.top_z);
-                        assert!(*bottom >= -0.2 - 2.75 / 59f64.to_radians().tan() - 1e-9, "{}: drilled to {bottom}", op.name);
+                        assert!(*bottom >= -0.2 - 2.75 / 59f64.to_radians().det_tan() - 1e-9, "{}: drilled to {bottom}", op.name);
                     }
                     _ => assert!(to[2] >= -0.2 - 1e-9, "{}: {m:?} below the spoilboard allowance", op.name),
                 }
@@ -937,7 +940,7 @@ fn traces_follow_arcs_and_drilling_cycles() {
     };
     let strokes = trace(&op, [f64::NAN, f64::NAN, 5.0], 3f64.to_radians());
     let cut: Vec<&[f64; 3]> = strokes.iter().filter(|s| s.kind == StrokeKind::Cut).flat_map(|s| s.pts.iter()).collect();
-    let on_circle = cut.iter().filter(|p| ((p[0] - 10.0).hypot(p[1] - 10.0) - 4.0).abs() < 1e-9 && (p[2] + 1.0).abs() < 1e-12).count();
+    let on_circle = cut.iter().filter(|p| ((p[0] - 10.0).det_hypot(p[1] - 10.0) - 4.0).abs() < 1e-9 && (p[2] + 1.0).abs() < 1e-12).count();
     assert!(on_circle >= 121, "{on_circle} points on the circle");
     // clockwise: the second point after the start (14, 10) is below the X axis
     let after = cut.iter().position(|p| (p[2] + 1.0).abs() < 1e-12 && p[0] == 14.0).unwrap();
@@ -1294,9 +1297,9 @@ fn path_points(start: [f64; 3], moves: &[crate::toolpath::Move]) -> Vec<[f64; 3]
     let mut at = start;
     for m in moves {
         if let Move::Arc { to, center: c, ccw, .. } = m {
-            let a0 = (at[1] - c[1]).atan2(at[0] - c[0]);
-            let r = (at[0] - c[0]).hypot(at[1] - c[1]);
-            let mut sweep = (to[1] - c[1]).atan2(to[0] - c[0]) - a0;
+            let a0 = (at[1] - c[1]).det_atan2(at[0] - c[0]);
+            let r = (at[0] - c[0]).det_hypot(at[1] - c[1]);
+            let mut sweep = (to[1] - c[1]).det_atan2(to[0] - c[0]) - a0;
             if *ccw {
                 sweep = sweep.rem_euclid(std::f64::consts::TAU);
             } else {
@@ -1306,12 +1309,12 @@ fn path_points(start: [f64; 3], moves: &[crate::toolpath::Move]) -> Vec<[f64; 3]
                 sweep = if *ccw { std::f64::consts::TAU } else { -std::f64::consts::TAU };
             }
             // pieces short enough to stay within 1e-5 of the arc
-            let step = 0.5f64.to_radians().min(2.0 * (1.0 - 1e-5 / r.max(1e-3)).clamp(-1.0, 1.0).acos());
+            let step = 0.5f64.to_radians().min(2.0 * (1.0 - 1e-5 / r.max(1e-3)).clamp(-1.0, 1.0).det_acos());
             let n = (sweep.abs() / step).ceil().clamp(1.0, 1e6) as usize;
             for k in 1..=n {
                 let t = k as f64 / n as f64;
                 let a = a0 + sweep * t;
-                out.push([c[0] + r * a.cos(), c[1] + r * a.sin(), at[2] + (to[2] - at[2]) * t]);
+                out.push([c[0] + r * a.det_cos(), c[1] + r * a.det_sin(), at[2] + (to[2] - at[2]) * t]);
             }
         } else if let Move::Drill { at: c, bottom, .. } = m {
             out.push([c[0], c[1], *bottom]);
@@ -1328,7 +1331,7 @@ fn furthest(a: &[[f64; 3]], b: &[[f64; 3]]) -> f64 {
         let d: Vec<f64> = (0..3).map(|k| e[k] - s[k]).collect();
         let l2: f64 = d.iter().map(|x| x * x).sum();
         let t = if l2 > 0.0 { ((0..3).map(|k| (p[k] - s[k]) * d[k]).sum::<f64>() / l2).clamp(0.0, 1.0) } else { 0.0 };
-        (0..3).map(|k| (s[k] + t * d[k] - p[k]).powi(2)).sum::<f64>().sqrt()
+        (0..3).map(|k| (s[k] + t * d[k] - p[k]).det_powi(2)).sum::<f64>().sqrt()
     };
     // pieces of `b` by 1 mm cell of their box
     let mut cells: std::collections::HashMap<(i64, i64), Vec<usize>> = std::collections::HashMap::new();
@@ -1370,7 +1373,7 @@ fn fitted_arcs_stay_on_the_planned_path_with_far_fewer_moves() {
         let mut n = 0;
         for m in ms {
             let e = m.end();
-            if !matches!(m, Move::Drill { .. }) && (0..3).map(|k| (e[k] - at[k]).powi(2)).sum::<f64>().sqrt() < 0.05 {
+            if !matches!(m, Move::Drill { .. }) && (0..3).map(|k| (e[k] - at[k]).det_powi(2)).sum::<f64>().sqrt() < 0.05 {
                 n += 1;
             }
             at = e;

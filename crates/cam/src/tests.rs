@@ -2,6 +2,7 @@
 //! from the code under test.
 
 mod region_tests {
+    use cad_geom::det::DetMath;
     use std::f64::consts::PI;
 
     use crate::region::{Area, GRID, circle_ring, ring_length, segments_for, signed_area};
@@ -97,7 +98,7 @@ mod region_tests {
         assert!(close(r, 7.0, 0.002), "radius {r}");
         let ring = &path.shapes[0][0];
         for p in ring {
-            let d = (p[0] - 5.0).hypot(p[1] + 2.0);
+            let d = (p[0] - 5.0).det_hypot(p[1] + 2.0);
             assert!(close(d, 7.0, 0.002), "point {p:?} at {d}");
         }
     }
@@ -107,10 +108,10 @@ mod region_tests {
         let (r, tol) = (12.0, 0.01);
         let n = segments_for(r, tol, 2.0 * PI);
         let half = PI / n as f64;
-        assert!(r * (1.0 - half.cos()) <= tol + 1e-12, "sag of {n} chords");
+        assert!(r * (1.0 - half.det_cos()) <= tol + 1e-12, "sag of {n} chords");
         let ring = circle_ring(0.0, 0.0, r, tol);
         assert_eq!(ring.len(), n);
-        assert!(close(ring_length(&ring), 2.0 * n as f64 * r * half.sin(), 1e-9));
+        assert!(close(ring_length(&ring), 2.0 * n as f64 * r * half.det_sin(), 1e-9));
     }
 
     #[test]
@@ -132,6 +133,7 @@ mod region_tests {
 }
 
 mod part_tests {
+    use cad_geom::det::DetMath;
     use std::f64::consts::PI;
 
     use solidcore_record::Vec3;
@@ -197,7 +199,7 @@ mod part_tests {
         let floors: f64 = pockets.iter().map(|p| p.area).sum();
         // the floors are the annulus less the bar's two arms inside the circle, each
         // ∫ (sqrt(900 − y²) − 12) dy over |y| ≤ 4 = [y sqrt(900 − y²) / 2 + 450 asin(y / 30)] − 96
-        let arm = 4.0 * (900.0f64 - 16.0).sqrt() + 900.0 * (4.0f64 / 30.0).asin() - 96.0;
+        let arm = 4.0 * (900.0f64 - 16.0).sqrt() + 900.0 * (4.0f64 / 30.0).det_asin() - 96.0;
         let want = annulus - 2.0 * arm;
         // the floors' outlines are chords within the area tolerance of the arcs
         assert!((floors - want).abs() < 0.5, "floors {floors}, worked out {want}");
@@ -660,6 +662,7 @@ mod nest_tests {
 }
 
 mod plan_tests {
+    use cad_geom::det::DetMath;
     use solidcore_record::Vec3;
     use solidcraft_kernel::{Body, BoolOp, boolean, box_solid, cylinder};
 
@@ -694,7 +697,7 @@ mod plan_tests {
             match m {
                 Move::Rapid { to } | Move::Line { to, .. } => {
                     let rapid = matches!(m, Move::Rapid { .. });
-                    let d = ((to[0] - cur[0]).powi(2) + (to[1] - cur[1]).powi(2) + (to[2] - cur[2]).powi(2)).sqrt();
+                    let d = ((to[0] - cur[0]).det_powi(2) + (to[1] - cur[1]).det_powi(2) + (to[2] - cur[2]).det_powi(2)).sqrt();
                     let n = (d / 0.25).ceil().max(1.0) as usize;
                     for i in 1..=n {
                         let t = i as f64 / n as f64;
@@ -707,11 +710,11 @@ mod plan_tests {
                     cur = *to;
                 }
                 Move::Arc { to, center, ccw, .. } => {
-                    let r = (cur[0] - center[0]).hypot(cur[1] - center[1]);
-                    let r_end = (to[0] - center[0]).hypot(to[1] - center[1]);
+                    let r = (cur[0] - center[0]).det_hypot(cur[1] - center[1]);
+                    let r_end = (to[0] - center[0]).det_hypot(to[1] - center[1]);
                     assert!((r - r_end).abs() < 1e-6, "arc radius changes: {r} → {r_end}");
-                    let a0 = (cur[1] - center[1]).atan2(cur[0] - center[0]);
-                    let a1 = (to[1] - center[1]).atan2(to[0] - center[0]);
+                    let a0 = (cur[1] - center[1]).det_atan2(cur[0] - center[0]);
+                    let a1 = (to[1] - center[1]).det_atan2(to[0] - center[0]);
                     let tau = std::f64::consts::TAU;
                     let mut sweep = if *ccw { (a1 - a0).rem_euclid(tau) } else { -(a0 - a1).rem_euclid(tau) };
                     if sweep.abs() < 1e-9 {
@@ -722,7 +725,7 @@ mod plan_tests {
                         let t = i as f64 / n as f64;
                         let a = a0 + sweep * t;
                         out.push(At {
-                            p: [center[0] + r * a.cos(), center[1] + r * a.sin(), cur[2] + (to[2] - cur[2]) * t],
+                            p: [center[0] + r * a.det_cos(), center[1] + r * a.det_sin(), cur[2] + (to[2] - cur[2]) * t],
                             rapid: false,
                             drill: false,
                         });
@@ -730,7 +733,7 @@ mod plan_tests {
                     cur = *to;
                 }
                 Move::Drill { at, back, r, bottom, .. } => {
-                    assert!((cur[0] - at[0]).hypot(cur[1] - at[1]) < 1e-9 && (cur[2] - back).abs() < 1e-9, "a cycle starts where the tool is");
+                    assert!((cur[0] - at[0]).det_hypot(cur[1] - at[1]) < 1e-9 && (cur[2] - back).abs() < 1e-9, "a cycle starts where the tool is");
                     out.push(At { p: [at[0], at[1], *r], rapid: true, drill: false });
                     out.push(At { p: [at[0], at[1], *bottom], rapid: false, drill: true });
                     cur = [at[0], at[1], *back];
@@ -759,7 +762,7 @@ mod plan_tests {
     fn rect_dist(p: [f64; 3], x0: f64, y0: f64, x1: f64, y1: f64) -> f64 {
         let dx = (x0 - p[0]).max(p[0] - x1);
         let dy = (y0 - p[1]).max(p[1] - y1);
-        if dx <= 0.0 && dy <= 0.0 { dx.max(dy) } else { dx.max(0.0).hypot(dy.max(0.0)) }
+        if dx <= 0.0 && dy <= 0.0 { dx.max(dy) } else { dx.max(0.0).det_hypot(dy.max(0.0)) }
     }
 
     fn job(tools: &str, thickness: f64, extra: &str) -> Job {
@@ -815,7 +818,7 @@ mod plan_tests {
         let mut at = [0.0, 0.0, clearance];
         for m in &op.moves {
             if let Move::Rapid { to } = m {
-                let sideways = (to[0] - at[0]).hypot(to[1] - at[1]) > 1e-9;
+                let sideways = (to[0] - at[0]).det_hypot(to[1] - at[1]) > 1e-9;
                 if sideways {
                     assert!((to[2] - clearance).abs() < 1e-9 && (at[2] - clearance).abs() < 1e-9, "rapid across at z {} → {}: {m:?}", at[2], to[2]);
                 }
@@ -849,7 +852,7 @@ mod plan_tests {
             while y < 10.0 {
                 let corner = (x.abs() > 12.0) && (y.abs() > 7.0);
                 if !corner {
-                    let near = floor.iter().chain(&walls).any(|p| (p[0] - x).hypot(p[1] - y) <= 3.0 + 0.01);
+                    let near = floor.iter().chain(&walls).any(|p| (p[0] - x).det_hypot(p[1] - y) <= 3.0 + 0.01);
                     assert!(near, "the floor point ({x:.2}, {y:.2}) is left uncut");
                 }
                 y += 0.5;
@@ -991,7 +994,7 @@ mod plan_tests {
             let xm = (x0 + x1) / 2.0;
             for (side, q) in [("front", [xm, 10.0 - 4.25]), ("back", [xm, 40.0 + 4.25]), ("left", [x0 - 4.25, 25.0]), ("right", [x1 + 4.25, 25.0])] {
                 assert!(
-                    low.iter().any(|p| (p[0] - q[0]).hypot(p[1] - q[1]) < 1.0),
+                    low.iter().any(|p| (p[0] - q[0]).det_hypot(p[1] - q[1]) < 1.0),
                     "nothing cut at −5.5 beside the {side} of the plate at x {x0}…{x1}"
                 );
             }
@@ -1114,7 +1117,7 @@ mod plan_tests {
         for w in deepest.windows(2) {
             let up = (w[1][2] - 1.0).abs() < 1e-9 && (w[0][2] - 1.0).abs() < 1e-9;
             if up {
-                tab_len += (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+                tab_len += (w[1][0] - w[0][0]).det_hypot(w[1][1] - w[0][1]);
             }
             if up && !on {
                 tabs += 1;
@@ -1143,7 +1146,7 @@ mod plan_tests {
         let plan = plan_part(&f, &job(&format!("{FLAT6}, {drill}"), 8.0, ""), "P").unwrap();
         let d = &op(&plan.ops, OpKind::Drilling);
         assert_eq!(d.tool, 5);
-        let tip = 5.0 / 59f64.to_radians().tan();
+        let tip = 5.0 / 59f64.to_radians().det_tan();
         match d.moves.as_slice() {
             [Move::Rapid { .. }, Move::Drill { at, r, bottom, peck, .. }] => {
                 assert!((at[0] - 20.0).abs() < 1e-6 && (at[1] - 20.0).abs() < 1e-6);
@@ -1159,9 +1162,9 @@ mod plan_tests {
         let pts = sample(&op(&plan.ops, OpKind::ThroughHole), [20.0, 20.0, 13.0]);
         let cutting: Vec<[f64; 3]> = pts.iter().filter(|a| !a.rapid && a.p[2] < 8.0).map(|a| a.p).collect();
         for p in &cutting {
-            assert!((p[0] - 20.0).hypot(p[1] - 20.0) <= 2.0 + 1e-6, "the mill at {p:?} cuts the hole's wall");
+            assert!((p[0] - 20.0).det_hypot(p[1] - 20.0) <= 2.0 + 1e-6, "the mill at {p:?} cuts the hole's wall");
         }
-        assert!(cutting.iter().any(|p| ((p[0] - 20.0).hypot(p[1] - 20.0) - 2.0).abs() < 1e-6), "the last circle is on the wall");
+        assert!(cutting.iter().any(|p| ((p[0] - 20.0).det_hypot(p[1] - 20.0) - 2.0).abs() < 1e-6), "the last circle is on the wall");
         let low = cutting.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
         assert!((low + 0.2).abs() < 1e-9, "through to {low}");
     }
@@ -1184,11 +1187,12 @@ mod plan_tests {
         assert_eq!(holes.tool, 2, "the smaller mill finishes holes");
         let pts = sample(holes, [20.0, 20.0, 13.0]);
         for a in pts.iter().filter(|a| !a.rapid && a.p[2] < 8.0) {
-            let r = (a.p[0] - 20.0).hypot(a.p[1] - 20.0);
+            let r = (a.p[0] - 20.0).det_hypot(a.p[1] - 20.0);
             let wall = if a.p[2] >= 4.0 - 1e-9 { 3.5 } else { 1.0 };
             assert!(r <= wall + 1e-6, "at {:?} the mill is {r} from the axis (wall {wall})", a.p);
         }
-        let seat = pts.iter().filter(|a| !a.rapid && (a.p[2] - 4.0).abs() < 1e-9).map(|a| (a.p[0] - 20.0).hypot(a.p[1] - 20.0)).fold(0.0, f64::max);
+        let seat =
+            pts.iter().filter(|a| !a.rapid && (a.p[2] - 4.0).abs() < 1e-9).map(|a| (a.p[0] - 20.0).det_hypot(a.p[1] - 20.0)).fold(0.0, f64::max);
         assert!((seat - 3.5).abs() < 1e-6, "the seat is cut out to its wall: {seat}");
     }
 
@@ -1213,7 +1217,7 @@ mod plan_tests {
         let mut on = 0.0;
         for w in pts.windows(2) {
             if w[0].1 && w[1].1 || (w[0].1 && !w[1].1) {
-                on += (w[1].0[0] - w[0].0[0]).hypot(w[1].0[1] - w[0].0[1]);
+                on += (w[1].0[0] - w[0].0[0]).det_hypot(w[1].0[1] - w[0].0[1]);
             }
         }
         assert!((on - 40.0).abs() < 1e-9, "4 tabs of 10: {on}");
@@ -1223,6 +1227,7 @@ mod plan_tests {
 }
 
 mod adaptive_tests {
+    use cad_geom::det::DetMath;
     use solidcore_record::Vec3;
     use solidcraft_kernel::{Body, BoolOp, boolean, box_solid};
 
@@ -1285,7 +1290,7 @@ mod adaptive_tests {
             let mut st = Vec::new();
             for w in s.pts.windows(2) {
                 let (a, b) = (w[0], w[1]);
-                let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+                let len = (b[0] - a[0]).det_hypot(b[1] - a[1]);
                 let n = ((len.max((b[2] - a[2]).abs())) / 0.05).ceil().max(1.0) as usize;
                 let dir = if len > 1e-12 { [(b[0] - a[0]) / len, (b[1] - a[1]) / len] } else { [0.0, 0.0] };
                 for k in 1..=n {
@@ -1316,7 +1321,7 @@ mod adaptive_tests {
             let st = out.last_mut().unwrap();
             for w in pts.windows(2) {
                 let (a, b) = (w[0], w[1]);
-                let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+                let len = (b[0] - a[0]).det_hypot(b[1] - a[1]);
                 let n = ((len.max((b[2] - a[2]).abs())) / 0.05).ceil().max(1.0) as usize;
                 let dir = if len > 1e-12 { [(b[0] - a[0]) / len, (b[1] - a[1]) / len] } else { [0.0, 0.0] };
                 for k in 1..=n {
@@ -1368,7 +1373,7 @@ mod adaptive_tests {
             let (mut n, mut left, mut right) = (0, 0, 0);
             for k in 0..192 {
                 let a = k as f64 * std::f64::consts::TAU / 192.0;
-                let (cx, cy) = (a.cos(), a.sin());
+                let (cx, cy) = (a.det_cos(), a.det_sin());
                 if cx * dir[0] + cy * dir[1] <= 0.0 {
                     continue;
                 }
@@ -1397,7 +1402,7 @@ mod adaptive_tests {
                 for i in i0..=i1 {
                     let (x, y) = (self.x0 + (i as f64 + 0.5) * self.h, self.y0 + (j as f64 + 0.5) * self.h);
                     let t = if l2 > 0.0 { (((x - a[0]) * dx + (y - a[1]) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-                    if (x - a[0] - t * dx).hypot(y - a[1] - t * dy) <= r {
+                    if (x - a[0] - t * dx).det_hypot(y - a[1] - t * dy) <= r {
                         self.cut[j * self.nx + i] = true;
                     }
                 }
@@ -1413,7 +1418,7 @@ mod adaptive_tests {
                         continue;
                     }
                     let (x, y) = (self.x0 + (i as f64 + 0.5) * self.h, self.y0 + (j as f64 + 0.5) * self.h);
-                    if (x - p[0]).hypot(y - p[1]) <= r {
+                    if (x - p[0]).det_hypot(y - p[1]) <= r {
                         self.cut[j as usize * self.nx + i as usize] = true;
                     }
                 }
@@ -1426,8 +1431,8 @@ mod adaptive_tests {
     fn needs_stamp(q: [f64; 3], p: [f64; 3], next: Option<[f64; 3]>) -> bool {
         let Some(n) = next else { return true };
         let (ax, ay, bx, by) = (p[0] - q[0], p[1] - q[1], n[0] - p[0], n[1] - p[1]);
-        let (la, lb) = (ax.hypot(ay), bx.hypot(by));
-        let turn = if la > 1e-9 && lb > 1e-9 { ((ax * bx + ay * by) / (la * lb)).clamp(-1.0, 1.0).acos() } else { 0.0 };
+        let (la, lb) = (ax.det_hypot(ay), bx.det_hypot(by));
+        let turn = if la > 1e-9 && lb > 1e-9 { ((ax * bx + ay * by) / (la * lb)).clamp(-1.0, 1.0).det_acos() } else { 0.0 };
         la >= 0.5 || turn > 5f64.to_radians()
     }
 
@@ -1470,7 +1475,7 @@ mod adaptive_tests {
             let on_level: Vec<&Sample> = st.iter().filter(|s| (s.p[2] - z).abs() < 1e-9 && r.inside(s.p)).collect();
             for s in on_level {
                 if let Some(q) = prev {
-                    along += (s.p[0] - q[0]).hypot(s.p[1] - q[1]);
+                    along += (s.p[0] - q[0]).det_hypot(s.p[1] - q[1]);
                 }
                 prev = Some(s.p);
                 // marked in capsules about 0.5 mm long (a path bending at r 2 sags 0.016 off
@@ -1514,7 +1519,7 @@ mod adaptive_tests {
     /// wall: a quarter of the cutter and a straight cut's engagement at the step, 90° +
     /// acos(1 − 0.9/3) = 135.6°.
     fn wall_limit() -> f64 {
-        90.0 + (1.0f64 - 0.9 / 3.0).acos().to_degrees()
+        90.0 + (1.0f64 - 0.9 / 3.0).det_acos().to_degrees()
     }
 
     /// Engagement at the samples (each with its distance from the centres' region's edge): within
@@ -1597,7 +1602,7 @@ mod adaptive_tests {
                 }
                 assert!(f.is_finite() && *f <= 2400.0 + 1e-6 && *f >= 300.0 - 1e-6, "feed {f}");
                 if *e > 1.0 {
-                    chips.push(f / 1200.0 * e.min(90.0).to_radians().sin());
+                    chips.push(f / 1200.0 * e.min(90.0).to_radians().det_sin());
                     n += 1;
                     faster += usize::from(*f > 1200.0 * 1.15);
                 }
@@ -1662,19 +1667,19 @@ mod adaptive_tests {
         for m in &op.moves {
             let e = m.end();
             let (len, feed) = match m {
-                Move::Rapid { .. } => ((e[0] - at[0]).hypot(e[1] - at[1]).hypot(e[2] - at[2]), rapid),
-                Move::Line { feed, .. } => ((e[0] - at[0]).hypot(e[1] - at[1]).hypot(e[2] - at[2]), *feed),
+                Move::Rapid { .. } => ((e[0] - at[0]).det_hypot(e[1] - at[1]).det_hypot(e[2] - at[2]), rapid),
+                Move::Line { feed, .. } => ((e[0] - at[0]).det_hypot(e[1] - at[1]).det_hypot(e[2] - at[2]), *feed),
                 Move::Arc { center, ccw, feed, .. } => {
-                    let a0 = (at[1] - center[1]).atan2(at[0] - center[0]);
-                    let a1 = (e[1] - center[1]).atan2(e[0] - center[0]);
+                    let a0 = (at[1] - center[1]).det_atan2(at[0] - center[0]);
+                    let a1 = (e[1] - center[1]).det_atan2(e[0] - center[0]);
                     let tau = std::f64::consts::TAU;
                     let mut turn = if *ccw { a1 - a0 } else { a0 - a1 };
                     turn = turn.rem_euclid(tau);
                     if turn < 1e-9 {
                         turn = tau;
                     }
-                    let r = (e[0] - center[0]).hypot(e[1] - center[1]);
-                    ((turn * r).hypot(e[2] - at[2]), *feed)
+                    let r = (e[0] - center[0]).det_hypot(e[1] - center[1]);
+                    ((turn * r).det_hypot(e[2] - at[2]), *feed)
                 }
                 Move::Drill { .. } => (0.0, 1.0),
             };
@@ -1777,7 +1782,7 @@ mod adaptive_tests {
     fn rounded_rect_dist(p: [f64; 2], c: [f64; 2], hx: f64, hy: f64, r: f64) -> f64 {
         let qx = (p[0] - c[0]).abs() - (hx - r);
         let qy = (p[1] - c[1]).abs() - (hy - r);
-        qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
+        qx.max(0.0).det_hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
     }
 
     /// Points every `step` round a rectangle of half-sizes `hx`, `hy` about `c` with corner
@@ -1786,16 +1791,16 @@ mod adaptive_tests {
         let mut out = Vec::new();
         let (ix, iy) = (hx - r, hy - r);
         for (sx, sy) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)] {
-            let a0: f64 = f64::atan2(sy, sx) - std::f64::consts::FRAC_PI_4;
+            let a0: f64 = sy.det_atan2(sx) - std::f64::consts::FRAC_PI_4;
             let n = ((r * std::f64::consts::FRAC_PI_2) / step).ceil().max(1.0) as usize;
             for k in 0..=n {
                 let a = a0 + std::f64::consts::FRAC_PI_2 * k as f64 / n as f64;
-                out.push([c[0] + sx * ix + r * a.cos(), c[1] + sy * iy + r * a.sin()]);
+                out.push([c[0] + sx * ix + r * a.det_cos(), c[1] + sy * iy + r * a.det_sin()]);
             }
         }
         // the straight sides
         for (a, b) in [([ix, hy], [-ix, hy]), ([-hx, iy], [-hx, -iy]), ([-ix, -hy], [ix, -hy]), ([hx, -iy], [hx, iy])] {
-            let n = ((a[0] - b[0]).hypot(a[1] - b[1]) / step).ceil().max(1.0) as usize;
+            let n = ((a[0] - b[0]).det_hypot(a[1] - b[1]) / step).ceil().max(1.0) as usize;
             for k in 0..=n {
                 let t = k as f64 / n as f64;
                 out.push([c[0] + a[0] + (b[0] - a[0]) * t, c[1] + a[1] + (b[1] - a[1]) * t]);
@@ -1822,19 +1827,19 @@ mod adaptive_tests {
     fn seg_dist(q: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
         let t = (((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-        (a[0] + t * dx - q[0]).hypot(a[1] + t * dy - q[1])
+        (a[0] + t * dx - q[0]).det_hypot(a[1] + t * dy - q[1])
     }
 
     /// Points every `step` along `a`–`b`, both ends included.
     fn seg_points(a: [f64; 2], b: [f64; 2], step: f64) -> Vec<[f64; 2]> {
-        let n = ((a[0] - b[0]).hypot(a[1] - b[1]) / step).ceil().max(1.0) as usize;
+        let n = ((a[0] - b[0]).det_hypot(a[1] - b[1]) / step).ceil().max(1.0) as usize;
         (0..=n).map(|k| k as f64 / n as f64).map(|t| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]).collect()
     }
 
     /// Points every `step` along the arc of radius `r` about `c` from angle `a0` turning `sweep`.
     fn arc_points(c: [f64; 2], r: f64, a0: f64, sweep: f64, step: f64) -> Vec<[f64; 2]> {
         let n = ((r * sweep.abs()) / step).ceil().max(1.0) as usize;
-        (0..=n).map(|k| a0 + sweep * k as f64 / n as f64).map(|a| [c[0] + r * a.cos(), c[1] + r * a.sin()]).collect()
+        (0..=n).map(|k| a0 + sweep * k as f64 / n as f64).map(|a| [c[0] + r * a.det_cos(), c[1] + r * a.det_sin()]).collect()
     }
 
     impl Slot {
@@ -1875,11 +1880,11 @@ mod adaptive_tests {
                 Slot::Rects { c, halves, r } => halves.iter().map(|h| rounded_rect_dist(q, *c, h[0], h[1], *r)).fold(f64::INFINITY, f64::min),
                 Slot::Straight { a, b, hw } => seg_dist(q, *a, *b) - hw,
                 Slot::Curved { c, rad, from, sweep, hw } => {
-                    let along = ((q[1] - c[1]).atan2(q[0] - c[0]) - from).rem_euclid(std::f64::consts::TAU);
+                    let along = ((q[1] - c[1]).det_atan2(q[0] - c[0]) - from).rem_euclid(std::f64::consts::TAU);
                     let d = if along <= *sweep {
-                        ((q[0] - c[0]).hypot(q[1] - c[1]) - rad).abs()
+                        ((q[0] - c[0]).det_hypot(q[1] - c[1]) - rad).abs()
                     } else {
-                        let end = |a: f64| (c[0] + rad * a.cos() - q[0]).hypot(c[1] + rad * a.sin() - q[1]);
+                        let end = |a: f64| (c[0] + rad * a.det_cos() - q[0]).det_hypot(c[1] + rad * a.det_sin() - q[1]);
                         end(*from).min(end(from + sweep))
                     };
                     d - hw
@@ -1896,7 +1901,7 @@ mod adaptive_tests {
                     }
                     if inside { -d } else { d }
                 }
-                Slot::Island { c, hx, hy, ri } => rounded_rect_dist(q, *c, *hx, *hy, 0.0).max(ri - (q[0] - c[0]).hypot(q[1] - c[1])),
+                Slot::Island { c, hx, hy, ri } => rounded_rect_dist(q, *c, *hx, *hy, 0.0).max(ri - (q[0] - c[0]).det_hypot(q[1] - c[1])),
             }
         }
 
@@ -1916,8 +1921,8 @@ mod adaptive_tests {
                     })
                     .collect(),
                 Slot::Straight { a, b, hw } => {
-                    let dir = (b[1] - a[1]).atan2(b[0] - a[0]);
-                    let (nx, ny) = (-dir.sin() * hw, dir.cos() * hw);
+                    let dir = (b[1] - a[1]).det_atan2(b[0] - a[0]);
+                    let (nx, ny) = (-dir.det_sin() * hw, dir.det_cos() * hw);
                     let mut out = seg_points([a[0] + nx, a[1] + ny], [b[0] + nx, b[1] + ny], step);
                     out.extend(seg_points([a[0] - nx, a[1] - ny], [b[0] - nx, b[1] - ny], step));
                     out.extend(arc_points(*b, *hw, dir - PI / 2.0, PI, step));
@@ -1927,7 +1932,7 @@ mod adaptive_tests {
                 Slot::Curved { c, rad, from, sweep, hw } => {
                     let mut out = arc_points(*c, rad + hw, *from, *sweep, step);
                     out.extend(arc_points(*c, rad - hw, *from, *sweep, step));
-                    let end = |a: f64| [c[0] + rad * a.cos(), c[1] + rad * a.sin()];
+                    let end = |a: f64| [c[0] + rad * a.det_cos(), c[1] + rad * a.det_sin()];
                     out.extend(arc_points(end(from + sweep), *hw, from + sweep, PI, step));
                     out.extend(arc_points(end(*from), *hw, from + PI, PI, step));
                     out
@@ -2039,7 +2044,7 @@ mod adaptive_tests {
                     for i in ci - 4..=ci + 4 {
                         for j in cj - 4..=cj + 4 {
                             for o in cells.get(&(i, j)).into_iter().flatten() {
-                                d = d.min((o[0] - q[0]).hypot(o[1] - q[1]));
+                                d = d.min((o[0] - q[0]).det_hypot(o[1] - q[1]));
                             }
                         }
                     }
@@ -2252,6 +2257,7 @@ mod scene_tests {
 
 #[cfg(test)]
 mod sim_tests {
+    use cad_geom::det::DetMath;
     use solidcore_record::Vec3;
     use solidcraft_kernel::{BoolOp, boolean, box_solid};
 
@@ -2277,13 +2283,13 @@ mod sim_tests {
     #[test]
     fn a_drill_leaves_its_point() {
         let mut m = HeightMap::new([-5.0, -5.0], [5.0, 5.0], 0.0, 0.02).unwrap();
-        let k = 1.0 / 59f64.to_radians().tan();
+        let k = 1.0 / 59f64.to_radians().det_tan();
         sweep(&mut m, Cutter { r: 2.5, cone: k }, [0.0, 0.0, 1.0], [0.0, 0.0, -5.0]);
         for d in [0.0, 0.5, 1.2, 2.0, 2.4] {
             let i = ((d + 5.0) / 0.02) as usize;
             let j = (5.0 / 0.02) as usize;
             let c = m.centre(i, j);
-            let r = c[0].hypot(c[1]);
+            let r = c[0].det_hypot(c[1]);
             assert!((m.at(i, j) - (-5.0 + r * k)).abs() < 1e-4, "at {r}: {}", m.at(i, j));
         }
         assert_eq!(m.at(0, 0), 0.0, "outside the drill");
@@ -2406,6 +2412,7 @@ mod sim_tests {
 }
 
 mod remaining_tests {
+    use cad_geom::det::DetMath;
     use solidcore_record::Vec3;
     use solidcraft_kernel::{BoolOp, boolean, box_solid};
 
@@ -2505,7 +2512,7 @@ mod remaining_tests {
                 if let Move::Line { feed, .. } | Move::Arc { feed, .. } = m
                     && (*feed - 3000.0).abs() < 1e-9
                 {
-                    let len = (0..3).map(|k| (m.end()[k] - from[k]).powi(2)).sum::<f64>().sqrt();
+                    let len = (0..3).map(|k| (m.end()[k] - from[k]).det_powi(2)).sum::<f64>().sqrt();
                     let depth = (-from[2].min(m.end()[2])).max(0.0);
                     assert!(v <= 0.03 * depth * len + 0.05, "{}: {m:?} from {from:?} removes {v:.3} mm³", o.name);
                     links += 1;
@@ -2525,6 +2532,7 @@ mod remaining_tests {
 }
 
 mod finish_tests {
+    use cad_geom::det::DetMath;
     use solidcore_record::Vec3;
     use solidcraft_kernel::{Body, BoolOp, boolean, box_solid};
 
@@ -2604,8 +2612,8 @@ mod finish_tests {
                     // the inside corner's paths turn within 3.3 √2 = 4.7 of (0, 0); 6 along the
                     // walls from there (and the 3 mm piece that reaches past it) and further, the
                     // pass takes only its share
-                    let near = [at, *to].iter().any(|p| p[0].hypot(p[1]) < 5.0);
-                    let far = [at, *to].iter().all(|p| p[0].hypot(p[1]) > 3.3 + 6.0 + 3.0 + 1.5);
+                    let near = [at, *to].iter().any(|p| p[0].det_hypot(p[1]) < 5.0);
+                    let far = [at, *to].iter().all(|p| p[0].det_hypot(p[1]) > 3.3 + 6.0 + 3.0 + 1.5);
                     if near {
                         assert_eq!(*feed, 1200.0, "{at:?} → {to:?}");
                         slow += 1;
@@ -2631,7 +2639,7 @@ mod finish_tests {
         let n = b.moves.len();
         let ring = vec![[0.0, 0.0], [50.0, 0.0], [50.0, 50.0], [0.0, 50.0]];
         b.ramp_ring(&ring, 0, -0.2, 3f64.to_radians(), 1000.0, 300.0);
-        let run = 0.2 / 3f64.to_radians().tan();
+        let run = 0.2 / 3f64.to_radians().det_tan();
         let want = [
             ([run, 0.0, -0.2], 800.0),
             ([50.0, 0.0, -0.2], 1000.0),

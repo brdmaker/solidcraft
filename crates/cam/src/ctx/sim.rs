@@ -2,6 +2,7 @@
 //! side 1 cut off (turned end for end), each checked as the lathe's simulation checks it
 //! ([`crate::lathe::sim`]); side 2's comparison with the part is the finished part's.
 
+use cad_geom::det::DetMath;
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -82,7 +83,7 @@ fn cutter_points(c: [f64; 3], a: [f64; 3], r: f64, len: f64, out: &mut Vec<[f64;
     let v = [a[1] * u[2] - a[2] * u[1], a[2] * u[0] - a[0] * u[2], a[0] * u[1] - a[1] * u[0]];
     let rr = (r - LIVE_TOL).max(0.0);
     let at = |h: f64, ang: f64, rad: f64| {
-        let (cs, sn) = (ang.cos() * rad, ang.sin() * rad);
+        let (cs, sn) = (ang.det_cos() * rad, ang.det_sin() * rad);
         [c[0] + a[0] * h + u[0] * cs + v[0] * sn, c[1] + a[1] * h + u[1] * cs + v[1] * sn, c[2] + a[2] * h + u[2] * cs + v[2] * sn]
     };
     out.push(at(LIVE_TOL, 0.0, 0.0));
@@ -106,7 +107,7 @@ fn live_check(job: &CtxJob, b: &solidcraft_kernel::Body, op: &super::live::LiveO
             for m in &op.moves {
                 let to = m.to();
                 let from = at.unwrap_or(to);
-                let len = ((to[0] - from[0]).powi(2) + (to[1] - from[1]).powi(2) + (to[2] - from[2]).powi(2)).sqrt();
+                let len = ((to[0] - from[0]).det_powi(2) + (to[1] - from[1]).det_powi(2) + (to[2] - from[2]).det_powi(2)).sqrt();
                 let n = (len / LIVE_STEP).ceil().max(1.0) as usize;
                 for k in 1..=n {
                     let s = k as f64 / n as f64;
@@ -121,7 +122,7 @@ fn live_check(job: &CtxJob, b: &solidcraft_kernel::Body, op: &super::live::LiveO
         }
         LiveKind::AxialDrill => {
             for h in &op.holes {
-                let (cx, cy) = (h.r * h.c.to_radians().cos(), h.r * h.c.to_radians().sin());
+                let (cx, cy) = (h.r * h.c.to_radians().det_cos(), h.r * h.c.to_radians().det_sin());
                 let n = ((h.z + 1.0 - h.to) / LIVE_STEP).ceil().max(1.0) as usize;
                 for k in 0..=n {
                     let z = h.to + (h.z + 1.0 - h.to) * k as f64 / n as f64;
@@ -131,7 +132,7 @@ fn live_check(job: &CtxJob, b: &solidcraft_kernel::Body, op: &super::live::LiveO
         }
         LiveKind::RadialDrill => {
             for h in &op.holes {
-                let d = [h.c.to_radians().cos(), h.c.to_radians().sin(), 0.0];
+                let d = [h.c.to_radians().det_cos(), h.c.to_radians().det_sin(), 0.0];
                 let n = ((h.r + 1.0 - h.to) / LIVE_STEP).ceil().max(1.0) as usize;
                 for k in 0..=n {
                     let x = h.to + (h.r + 1.0 - h.to) * k as f64 / n as f64;
@@ -140,12 +141,12 @@ fn live_check(job: &CtxJob, b: &solidcraft_kernel::Body, op: &super::live::LiveO
             }
         }
         LiveKind::Keyway => {
-            let d = [op.c.to_radians().cos(), op.c.to_radians().sin(), 0.0];
+            let d = [op.c.to_radians().det_cos(), op.c.to_radians().det_sin(), 0.0];
             let mut at: Option<[f64; 3]> = None;
             for m in &op.moves {
                 let to = m.to();
                 let from = at.unwrap_or(to);
-                let len = (to[0] - from[0]).hypot(to[2] - from[2]);
+                let len = (to[0] - from[0]).det_hypot(to[2] - from[2]);
                 let n = (len / LIVE_STEP).ceil().max(1.0) as usize;
                 for k in 1..=n {
                     let s = k as f64 / n as f64;

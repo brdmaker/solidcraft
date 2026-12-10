@@ -6,6 +6,7 @@
 //! are chamfers. The tessellation is used only for topology (which edges bound a face) and to
 //! sample each face's extent and side; no toolpath geometry comes from triangles.
 
+use cad_geom::det::DetMath;
 use schemars::JsonSchema;
 use serde::Serialize;
 use solidcore_record::{Plane, Vec2, Vec3};
@@ -181,7 +182,7 @@ fn full_turn<'a>(faces: impl Iterator<Item = &'a [Vec3]>, c: [f64; 2]) -> bool {
     use std::f64::consts::{FRAC_PI_2, TAU};
     let mut arcs: Vec<(f64, f64)> = Vec::new();
     for points in faces {
-        let mut a: Vec<f64> = points.iter().map(|p| (p.y - c[1]).atan2(p.x - c[0])).filter(|a| a.is_finite()).collect();
+        let mut a: Vec<f64> = points.iter().map(|p| (p.y - c[1]).det_atan2(p.x - c[0])).filter(|a| a.is_finite()).collect();
         if a.len() < 3 {
             continue;
         }
@@ -281,7 +282,7 @@ pub fn read_part(body: &Body) -> Result<PartFeatures> {
                 } else if n.z.abs() <= ANGLE_TOL {
                     // a vertical wall: bounds the floors beside it
                 } else if n.z > 0.0 {
-                    sloped.push((face, n.z.clamp(-1.0, 1.0).acos()));
+                    sloped.push((face, n.z.clamp(-1.0, 1.0).det_acos()));
                 } else {
                     unsupported.push(note(face, "plane", "slopes outward under the part: an undercut"));
                 }
@@ -305,7 +306,7 @@ pub fn read_part(body: &Body) -> Result<PartFeatures> {
                     continue;
                 }
                 let c = [apex.x, apex.y];
-                let r = |z: f64| (z - apex.z).abs() * half_angle.tan();
+                let r = |z: f64| (z - apex.z).abs() * half_angle.det_tan();
                 let (rt, rb) = (r(s.zmax), r(s.zmin));
                 if faces_down(s) {
                     unsupported.push(note(face, "cone", "faces partly downward: an undercut a router cannot reach from the top"));
@@ -327,7 +328,7 @@ pub fn read_part(body: &Body) -> Result<PartFeatures> {
     // bounding the floors beside it) or a chamfer round such a corner (a cone).
     let same = |a: &Round, b: &Round| {
         a.1 == b.1
-            && (a.2[0] - b.2[0]).hypot(a.2[1] - b.2[1]) <= tol * 100.0
+            && (a.2[0] - b.2[0]).det_hypot(a.2[1] - b.2[1]) <= tol * 100.0
             && (a.3 - b.3).abs() <= tol * 10.0
             && (a.4 - b.4).abs() <= tol * 10.0
             && (a.5 - b.5).abs() <= tol * 10.0
@@ -394,7 +395,7 @@ pub fn read_part(body: &Body) -> Result<PartFeatures> {
         let area = -signed_area(ring);
         let b = ring_bounds(ring);
         let c = [(b[0][0] + b[1][0]) / 2.0, (b[0][1] + b[1][1]) / 2.0];
-        let round = holes.iter().any(|h| h.through && (h.center[0] - c[0]).hypot(h.center[1] - c[1]) < (h.diameter * 1e-3).max(tol * 10.0));
+        let round = holes.iter().any(|h| h.through && (h.center[0] - c[0]).det_hypot(h.center[1] - c[1]) < (h.diameter * 1e-3).max(tol * 10.0));
         if !round {
             cutouts.push(Cutout { area, bounds: b, ring: ring.clone() });
         }
@@ -459,7 +460,7 @@ fn floor(body: &Body, mesh: &Mesh, face: usize, s: &Sample, top_z: f64, tol: f64
 
 /// Joins polylines end to end into closed rings.
 fn chain(mut pieces: Vec<Vec<[f64; 2]>>, tol: f64) -> Vec<Ring> {
-    let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) <= tol;
+    let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).det_hypot(a[1] - b[1]) <= tol;
     let mut rings = Vec::new();
     let mut guard = 0usize;
     while let Some(mut ring) = pieces.pop() {
@@ -497,7 +498,7 @@ fn hole_stacks(rounds: &[Round], bottom_z: f64, tol: f64) -> Vec<HoleStack> {
                 && (t.z_bottom - step.z_bottom).abs() <= tol * 10.0
                 && (t.r_top - step.r_top).abs() <= tol * 10.0
         };
-        match stacks.iter_mut().find(|s| (s.center[0] - c[0]).hypot(s.center[1] - c[1]) <= tol * 100.0) {
+        match stacks.iter_mut().find(|s| (s.center[0] - c[0]).det_hypot(s.center[1] - c[1]) <= tol * 100.0) {
             Some(s) if s.steps.iter().any(same_step) => {}
             Some(s) => s.steps.push(step),
             None => stacks.push(HoleStack { center: c, kind: "hole", through: false, z_top: zt, z_bottom: zb, diameter: 0.0, steps: vec![step] }),
@@ -527,7 +528,9 @@ fn floor_in_hole(f: &Floor, h: &HoleStack, tol: f64) -> bool {
     let r = h.steps.iter().map(|t| t.r_top.max(t.r_bottom)).fold(0.0, f64::max);
     f.z < h.z_top + tol && f.z > h.z_bottom - tol && {
         let [lo, hi] = f.bounds;
-        [lo, hi, [lo[0], hi[1]], [hi[0], lo[1]]].iter().all(|p| (p[0] - h.center[0]).hypot(p[1] - h.center[1]) <= r * std::f64::consts::SQRT_2 + tol)
+        [lo, hi, [lo[0], hi[1]], [hi[0], lo[1]]]
+            .iter()
+            .all(|p| (p[0] - h.center[0]).det_hypot(p[1] - h.center[1]) <= r * std::f64::consts::SQRT_2 + tol)
     }
 }
 
@@ -575,7 +578,7 @@ fn chamfer_bands(faces: Vec<(usize, f64, f64, f64, Area)>, outline: &Area, mesh_
                 Chamfer {
                     z_top: zt,
                     z_bottom: zb,
-                    width: (zt - zb) / angle.tan().max(1e-9),
+                    width: (zt - zb) / angle.det_tan().max(1e-9),
                     angle_deg: round_to(angle.to_degrees(), 1e-6),
                     on: "opening",
                     faces: vec![face],

@@ -1,3 +1,4 @@
+use cad_geom::det::DetMath;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -238,7 +239,7 @@ fn polar_moves_keep_c_under_its_polar_speed() {
                     let l2 = dx * dx + dy * dy;
                     if l2 > 1e-18 {
                         let t = (-(a[0] * dx + a[1] * dy) / l2).clamp(0.0, 1.0);
-                        let r = (a[0] + t * dx).hypot(a[1] + t * dy);
+                        let r = (a[0] + t * dx).det_hypot(a[1] + t * dy);
                         let deg_s = (f / 60.0 / r).to_degrees();
                         assert!(deg_s <= c_max * 1.001, "{}: C at {deg_s:.0}°/s from {a:?} to {to:?} at F{f}", p["design"]);
                         if a[2] < 1.0 && to[2] < 1.0 {
@@ -270,11 +271,11 @@ fn polar_paths_dont_fold_back_near_the_centre() {
                     continue;
                 }
                 let (u, v) = ([b[0] - a[0], b[1] - a[1]], [c[0] - b[0], c[1] - b[1]]);
-                let (lu, lv) = (u[0].hypot(u[1]), v[0].hypot(v[1]));
-                if lu < 1e-6 || lv < 1e-6 || b[0].hypot(b[1]) > 4.0 {
+                let (lu, lv) = (u[0].det_hypot(u[1]), v[0].det_hypot(v[1]));
+                if lu < 1e-6 || lv < 1e-6 || b[0].det_hypot(b[1]) > 4.0 {
                     continue;
                 }
-                let turn = ((u[0] * v[0] + u[1] * v[1]) / (lu * lv)).clamp(-1.0, 1.0).acos().to_degrees();
+                let turn = ((u[0] * v[0] + u[1] * v[1]) / (lu * lv)).clamp(-1.0, 1.0).det_acos().to_degrees();
                 assert!(turn < 150.0, "{}: turns {turn:.0}° at {b:?}", p["design"]);
             }
         }

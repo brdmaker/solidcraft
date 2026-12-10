@@ -4,6 +4,7 @@
 //! is left is compared with the part: material cut from it (gouges), material left on it, rapids
 //! through material and the tools coming at the jaws.
 
+use cad_geom::det::DetMath;
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -70,7 +71,7 @@ pub struct HolderHit {
 /// A unit vector `deg` degrees round from +z toward +r.
 fn dir(deg: f64) -> [f64; 2] {
     let a = deg.to_radians();
-    [a.cos(), a.sin()]
+    [a.det_cos(), a.det_sin()]
 }
 
 /// The insert of `t` with its nose's centre at `c` ([z, r]): its outline's points.
@@ -85,20 +86,20 @@ fn insert_sized(t: &LatheTool, c: [f64; 2], edge: f64) -> Vec<[f64; 2]> {
     let rn = t.nose_radius;
     let bis = dir((lead + trail) / 2.0);
     // the sharp corner the nose rounds, and where the round meets the edges
-    let corner = [c[0] - bis[0] * rn / half.sin(), c[1] - bis[1] * rn / half.sin()];
+    let corner = [c[0] - bis[0] * rn / half.det_sin(), c[1] - bis[1] * rn / half.det_sin()];
     let (ul, ut) = (dir(lead), dir(trail));
     let a = [corner[0] + ul[0] * edge, corner[1] + ul[1] * edge];
     let b = [corner[0] + ut[0] * edge, corner[1] + ut[1] * edge];
     let far = [a[0] + ut[0] * edge, a[1] + ut[1] * edge];
     let mut pts = vec![a, far, b];
     // the nose: the round between the edges' tangent points, the side facing away from the insert
-    let t_lead = [corner[0] + ul[0] * rn / half.tan(), corner[1] + ul[1] * rn / half.tan()];
-    let a0 = (t_lead[1] - c[1]).atan2(t_lead[0] - c[0]);
+    let t_lead = [corner[0] + ul[0] * rn / half.det_tan(), corner[1] + ul[1] * rn / half.det_tan()];
+    let a0 = (t_lead[1] - c[1]).det_atan2(t_lead[0] - c[0]);
     let sweep = std::f64::consts::PI - 2.0 * half;
     for k in 0..=24 {
         // from the leading edge's tangent point round the outside to the trailing edge's
         let ang = a0 + sweep * k as f64 / 24.0;
-        pts.push([c[0] + rn * ang.cos(), c[1] + rn * ang.sin()]);
+        pts.push([c[0] + rn * ang.det_cos(), c[1] + rn * ang.det_sin()]);
     }
     pts
 }
@@ -149,12 +150,12 @@ pub fn shape(t: &LatheTool, p: [f64; 2]) -> Vec<[f64; 2]> {
         }
         LatheToolKind::Threading => {
             let h = super::plan::THREAD_V;
-            let s = h * (t.point_angle().to_radians() / 2.0).tan();
+            let s = h * (t.point_angle().to_radians() / 2.0).det_tan();
             vec![[p[1], p[0]], [p[1] + s, p[0] + h], [p[1] + s, p[0] + h + 10.0], [p[1] - s, p[0] + h + 10.0], [p[1] - s, p[0] + h]]
         }
         LatheToolKind::Drill => {
             let r = t.diameter.unwrap_or(0.0) / 2.0;
-            let cone = r / (t.point_angle().to_radians() / 2.0).tan();
+            let cone = r / (t.point_angle().to_radians() / 2.0).det_tan();
             let body = 60.0;
             vec![[p[1], 0.0], [p[1] + cone, r], [p[1] + cone + body, r], [p[1] + cone + body, 0.0]]
         }

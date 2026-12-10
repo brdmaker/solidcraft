@@ -4,6 +4,7 @@
 //! that follow offset areas are polylines within the area tolerance. The spindle turns clockwise
 //! (`M3`), so every cutting path keeps the finished wall on its left: climb milling.
 
+use cad_geom::det::DetMath;
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -132,7 +133,7 @@ pub struct PathBuilder {
 }
 
 fn dist2(a: [f64; 2], b: [f64; 2]) -> f64 {
-    (a[0] - b[0]).hypot(a[1] - b[1])
+    (a[0] - b[0]).det_hypot(a[1] - b[1])
 }
 
 impl PathBuilder {
@@ -214,7 +215,7 @@ impl PathBuilder {
             if len < 1e-3 {
                 self.line([self.at[0], self.at[1], z], plunge);
             } else {
-                let run = drop / angle.tan().max(1e-3);
+                let run = drop / angle.det_tan().max(1e-3);
                 let n = ring.len();
                 let mut gone = 0.0;
                 let mut i = start;
@@ -374,9 +375,9 @@ pub fn trace(op: &Operation, start: [f64; 3], arc_step: f64) -> Vec<Stroke> {
                 cur = *to;
             }
             Move::Arc { to, center, ccw, .. } => {
-                let r = (cur[0] - center[0]).hypot(cur[1] - center[1]);
-                let a0 = (cur[1] - center[1]).atan2(cur[0] - center[0]);
-                let a1 = (to[1] - center[1]).atan2(to[0] - center[0]);
+                let r = (cur[0] - center[0]).det_hypot(cur[1] - center[1]);
+                let a0 = (cur[1] - center[1]).det_atan2(cur[0] - center[0]);
+                let a1 = (to[1] - center[1]).det_atan2(to[0] - center[0]);
                 let tau = std::f64::consts::TAU;
                 let mut sweep = if *ccw { (a1 - a0).rem_euclid(tau) } else { -(a0 - a1).rem_euclid(tau) };
                 if sweep.abs() < 1e-9 {
@@ -387,7 +388,7 @@ pub fn trace(op: &Operation, start: [f64; 3], arc_step: f64) -> Vec<Stroke> {
                     .map(|i| {
                         let t = i as f64 / n as f64;
                         let a = a0 + sweep * t;
-                        [center[0] + r * a.cos(), center[1] + r * a.sin(), cur[2] + (to[2] - cur[2]) * t]
+                        [center[0] + r * a.det_cos(), center[1] + r * a.det_sin(), cur[2] + (to[2] - cur[2]) * t]
                     })
                     .collect();
                 push(StrokeKind::Cut, cur, pts);

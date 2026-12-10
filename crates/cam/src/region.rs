@@ -5,6 +5,7 @@
 //! round offset corners are drawn the same way. The arithmetic runs on a fixed integer grid of
 //! [`GRID`] mm, so results are exact on that grid and never depend on the input's scale.
 
+use cad_geom::det::DetMath;
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::float::scale::FixedScaleFloatOverlay;
@@ -230,13 +231,13 @@ fn ring_of(points: &[Vec2]) -> Ring {
 /// A circle as a ring of chords within `tol` of the true circle, counter-clockwise.
 pub fn circle_ring(cx: f64, cy: f64, r: f64, tol: f64) -> Ring {
     let n = segments_for(r, tol, std::f64::consts::TAU);
-    (0..n).map(|i| i as f64 * std::f64::consts::TAU / n as f64).map(|a| [cx + r * a.cos(), cy + r * a.sin()]).collect()
+    (0..n).map(|i| i as f64 * std::f64::consts::TAU / n as f64).map(|a| [cx + r * a.det_cos(), cy + r * a.det_sin()]).collect()
 }
 
 /// Chords for an arc of radius `r` sweeping `sweep` radians with sag at most `tol`.
 pub fn segments_for(r: f64, tol: f64, sweep: f64) -> usize {
     let tol = tol.max(GRID);
-    let step = if r <= tol { std::f64::consts::FRAC_PI_2 } else { 2.0 * (1.0 - tol / r).clamp(-1.0, 1.0).acos() };
+    let step = if r <= tol { std::f64::consts::FRAC_PI_2 } else { 2.0 * (1.0 - tol / r).clamp(-1.0, 1.0).det_acos() };
     ((sweep.abs() / step.max(1e-3)).ceil() as usize).clamp(4, 100_000)
 }
 
@@ -255,7 +256,7 @@ fn ring_contains(r: &Ring, p: [f64; 2]) -> bool {
 
 /// Length of a ring, closing segment included.
 pub fn ring_length(r: &Ring) -> f64 {
-    ring_edges(r).map(|(a, b)| (b[0] - a[0]).hypot(b[1] - a[1])).sum()
+    ring_edges(r).map(|(a, b)| (b[0] - a[0]).det_hypot(b[1] - a[1])).sum()
 }
 
 /// A closed ring thinned within `tol`: split at its farthest pair of points, each half thinned
@@ -278,7 +279,7 @@ fn simplify_ring(r: &Ring, tol: f64) -> Ring {
 }
 
 fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
-    (a[0] - b[0]).hypot(a[1] - b[1])
+    (a[0] - b[0]).det_hypot(a[1] - b[1])
 }
 
 /// Keeps the ends and every point farther than `tol` from the chord of what it would drop.
@@ -298,7 +299,7 @@ fn douglas_peucker(pts: &[[f64; 2]], tol: f64) -> Vec<[f64; 2]> {
     while let Some((i, j)) = stack.pop() {
         let (Some(&a), Some(&b)) = (pts.get(i), pts.get(j)) else { continue };
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-        let len = dx.hypot(dy);
+        let len = dx.det_hypot(dy);
         let mut best = (0.0, i);
         for k in (i + 1)..j {
             let Some(&p) = pts.get(k) else { continue };

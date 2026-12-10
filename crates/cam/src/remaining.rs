@@ -10,6 +10,7 @@ use crate::Result;
 use crate::job::Job;
 use crate::sim::{Cutter, HeightMap, cutter, pieces, sweep_in};
 use crate::toolpath::{Move, Operation};
+use cad_geom::det::DetMath;
 
 /// Longest piece a straight move is judged in, mm: a move partly in air keeps its cut at feed.
 const PIECE: f64 = 1.0;
@@ -54,7 +55,7 @@ fn stand(map: &HeightMap, a: [f64; 3], b: [f64; 3], r: f64, under: &dyn Fn(f64, 
             let p = map.centre(i, j);
             let (px, py) = (p[0] - a[0], p[1] - a[1]);
             let t = if uu < 1e-18 { 0.0 } else { ((px * ux + py * uy) / uu).clamp(0.0, 1.0) };
-            let d = (px - t * ux).hypot(py - t * uy);
+            let d = (px - t * ux).det_hypot(py - t * uy);
             if d > r {
                 continue;
             }
@@ -132,7 +133,7 @@ pub fn trim_air(job: &Job, ops: &mut [Operation]) -> Result<Trimmed> {
                             out.push(Move::Rapid { to: from });
                         }
                     }
-                    let len = (0..3).map(|k| (to[k] - from[k]).powi(2)).sum::<f64>().sqrt();
+                    let len = (0..3).map(|k| (to[k] - from[k]).det_powi(2)).sum::<f64>().sqrt();
                     if len < 1e-9 {
                         at = *to;
                         continue;
@@ -154,7 +155,7 @@ pub fn trim_air(job: &Job, ops: &mut [Operation]) -> Result<Trimmed> {
                     for (air, end) in runs {
                         if air {
                             done.air_moves += 1;
-                            done.air_length += (0..3).map(|k| (end[k] - prev[k]).powi(2)).sum::<f64>().sqrt();
+                            done.air_length += (0..3).map(|k| (end[k] - prev[k]).det_powi(2)).sum::<f64>().sqrt();
                         }
                         out.push(Move::Line { to: end, feed: if air { air_feed } else { *feed } });
                         prev = end;
@@ -168,7 +169,7 @@ pub fn trim_air(job: &Job, ops: &mut [Operation]) -> Result<Trimmed> {
                     }
                     if air {
                         done.air_moves += 1;
-                        done.air_length += parts.iter().map(|(a, b)| (0..3).map(|k| (b[k] - a[k]).powi(2)).sum::<f64>().sqrt()).sum::<f64>();
+                        done.air_length += parts.iter().map(|(a, b)| (0..3).map(|k| (b[k] - a[k]).det_powi(2)).sum::<f64>().sqrt()).sum::<f64>();
                     }
                     out.push(Move::Arc { to: *to, center: *center, ccw: *ccw, feed: if air { air_feed } else { *feed } });
                 }

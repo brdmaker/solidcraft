@@ -11,9 +11,10 @@
 //! instead, within [`MESH_TOL`]: cut by a plane square to Z at every sample, the farthest point
 //! of the cut from the axis is the outer radius there, the nearest the inner.
 
+use cad_geom::det::DetMath;
 use solidcore_record::brep::Loop;
 use solidcraft_geom::MeshGeom;
-use solidcraft_geom::brep::eval::CurveEval;
+use solidcraft_kernel::api::eval::{CurveEval as _, RecordEval as _};
 use solidcraft_kernel::{Body, FaceSurface, face_surface};
 
 use super::job::Front;
@@ -213,7 +214,7 @@ fn turned_faces(body: &Body, front: Front, skip_others: bool) -> Result<Option<(
                     for oe in edges {
                         let Some(e) = rec.edges.get(oe.edge as usize) else { continue };
                         vs.extend(e.vertices);
-                        if let Ok(c) = CurveEval::new(e.parameters()) {
+                        if let Ok(c) = solidcraft_kernel::record_eval().curve(e.parameters()) {
                             let [t0, t1] = e.interval;
                             out.extend(
                                 (1..EDGE_SAMPLES).filter_map(|i| c.point(t0 + (t1 - t0) * i as f64 / EDGE_SAMPLES as f64)).map(|p| [p.x, p.y, p.z]),
@@ -238,14 +239,14 @@ fn turned_faces(body: &Body, front: Front, skip_others: bool) -> Result<Option<(
         Front::MinusZ => (hi, -1.0),
     };
     let zp = |z: f64| sign * (z - along);
-    let on_axis = |x: f64, y: f64| x.hypot(y) < AXIS_TOL.max(1e-9 * (hi - lo));
+    let on_axis = |x: f64, y: f64| x.det_hypot(y) < AXIS_TOL.max(1e-9 * (hi - lo));
     let mut faces: Vec<Turned> = Vec::with_capacity(rec.faces.len());
     for f in 0..rec.faces.len() {
         let pts = corners(f);
         let zs: Vec<f64> = pts.iter().map(|p| zp(p[2])).collect();
         let z0 = zs.iter().copied().fold(f64::INFINITY, f64::min);
         let z1 = zs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let r_of = |p: &[f64; 3]| p[0].hypot(p[1]);
+        let r_of = |p: &[f64; 3]| p[0].det_hypot(p[1]);
         let Some(surface) = face_surface(body, f) else {
             if skip_others {
                 continue;
@@ -283,7 +284,7 @@ fn turned_faces(body: &Body, front: Front, skip_others: bool) -> Result<Option<(
                     return Ok(None);
                 }
                 // r = (z − apex) along the axis · tan(half angle), in the part's z
-                let slope = half_angle.tan() * a.z.signum() * sign;
+                let slope = half_angle.det_tan() * a.z.signum() * sign;
                 round(Shape::Cone { r0: -slope * zp(apex.z), slope })
             }
             FaceSurface::Sphere { center, radius } => {
@@ -399,7 +400,7 @@ fn from_mesh(body: &Body, front: Front) -> Result<Profile> {
         else {
             continue;
         };
-        let p = [(along(a.z), a.x.hypot(a.y)), (along(bb.z), bb.x.hypot(bb.y)), (along(c.z), c.x.hypot(c.y))];
+        let p = [(along(a.z), a.x.det_hypot(a.y)), (along(bb.z), bb.x.det_hypot(bb.y)), (along(c.z), c.x.det_hypot(c.y))];
         // with the (z, x, y) of each corner for the cut
         let q = [(along(a.z), a.x, a.y), (along(bb.z), bb.x, bb.y), (along(c.z), c.x, c.y)];
         let zlo = p.iter().map(|v| v.0).fold(f64::INFINITY, f64::min);
@@ -434,12 +435,12 @@ fn from_mesh(body: &Body, front: Front) -> Result<Profile> {
                 let (za, zb) = (u.0, v.0);
                 if ((za - z) * (zb - z) > 0.0 && (za - z).abs() > EPS && (zb - z).abs() > EPS) || (za - zb).abs() < 1e-15 {
                     if (za - z).abs() <= EPS {
-                        hit(u.1.hypot(u.2), true);
+                        hit(u.1.det_hypot(u.2), true);
                     }
                     continue;
                 }
                 let s = ((z - za) / (zb - za)).clamp(0.0, 1.0);
-                hit((u.1 + (v.1 - u.1) * s).hypot(u.2 + (v.2 - u.2) * s), true);
+                hit((u.1 + (v.1 - u.1) * s).det_hypot(u.2 + (v.2 - u.2) * s), true);
             }
             // the ray in a plane a hair off the sample's, so no ring of mesh vertices lies in it,
             // at an angle no mesh puts its vertices on (they sit at 0° on every circle)
@@ -452,7 +453,7 @@ fn from_mesh(body: &Body, front: Front) -> Result<Profile> {
                     ray.push([u.1 + (v.1 - u.1) * s, u.2 + (v.2 - u.2) * s]);
                 }
             }
-            let (sn, cs) = RAY.sin_cos();
+            let (sn, cs) = RAY.det_sin_cos();
             let turn = |p: &[f64; 2]| [cs * p[0] + sn * p[1], cs * p[1] - sn * p[0]];
             if let (2, Some(a), Some(b)) = (ray.len(), ray.first().map(turn), ray.get(1).map(turn))
                 && (a[1] > 0.0) != (b[1] > 0.0)

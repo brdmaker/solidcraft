@@ -1,3 +1,4 @@
+use cad_geom::det::DetMath;
 use solidcore_record::Vec3;
 use solidcore_record::{Loop2, Plane, Region2, Vec2};
 use solidcraft_kernel::{Body, BoolOp, boolean, cylinder};
@@ -147,7 +148,7 @@ fn a_stepped_shaft_is_faced_roughed_and_finished() {
 /// and cuts nothing into it.
 #[test]
 fn slopes_falling_toward_the_chuck_take_the_finishing_tool_or_are_reported() {
-    for (run, steep) in [(3.0, false), (3.0 * (30f64).to_radians().tan(), true)] {
+    for (run, steep) in [(3.0, false), (3.0 * (30f64).to_radians().det_tan(), true)] {
         let b = turned(&[(0.0, 0.0), (7.0, 0.0), (7.0, 30.0 - run), (10.0, 30.0), (10.0, 40.0), (0.0, 40.0)]);
         let j = job(22.0, "");
         let pl = plan(&j, read(&b, super::job::Front::PlusZ).unwrap()).unwrap();
@@ -205,7 +206,7 @@ fn a_bore_is_drilled_bored_and_parted_into() {
     let drill = pl.ops.iter().find(|o| o.kind == Drilling).unwrap();
     assert_eq!((drill.tool, drill.spindle), (5, super::plan::Spindle::Rpm(1989.0)));
     let d = feeds(&pl.ops, Drilling);
-    let bottom = -30.0 - 3.0 - 4.0 / 59f64.to_radians().tan() - 0.5;
+    let bottom = -30.0 - 3.0 - 4.0 / 59f64.to_radians().det_tan() - 0.5;
     assert!((bottom + 35.903).abs() < 1e-3);
     assert_eq!(d.len(), 9, "{d:?}");
     for (k, p) in d.iter().enumerate() {
@@ -401,7 +402,7 @@ fn the_scene_holds_the_bar_the_part_the_tools_and_the_program() {
     assert_eq!(doc["tool_table"], "tool.tbl");
     assert_eq!(prog, super::post::linuxcnc(&j, &pl, "P").unwrap());
 
-    let poly = 60.0 * 3f64.to_radians().sin();
+    let poly = 60.0 * 3f64.to_radians().det_sin();
     let bar = stl_volume(&read_file("stock.stl"));
     assert!((bar / (poly * 121.0 * 56.0) - 1.0).abs() < 1e-4, "bar {bar}");
     let part = stl_volume(&read_file("part.stl"));
@@ -449,7 +450,7 @@ fn section_radii(profile: &serde_json::Value, z: f64) -> Vec<f64> {
                 let sq = |p: [f64; 2]| p[0] * p[0] + p[1] * p[1];
                 let cx = (sq(a) * (m[1] - b[1]) + sq(m) * (b[1] - a[1]) + sq(b) * (a[1] - m[1])) / d;
                 let cz = (sq(a) * (b[0] - m[0]) + sq(m) * (a[0] - b[0]) + sq(b) * (m[0] - a[0])) / d;
-                let rad = (a[0] - cx).hypot(a[1] - cz);
+                let rad = (a[0] - cx).det_hypot(a[1] - cz);
                 let h2 = rad * rad - (z - cz) * (z - cz);
                 if h2 <= 0.0 {
                     continue;
@@ -529,7 +530,7 @@ fn holders_cover_what_they_reach_round_the_axis() {
     use super::job::Holder;
     let shank = Holder { z: [0.0, 12.0], x: [10.0, 70.0], height: 12.0, round: false };
     let [a, b] = shank.radii(10.0);
-    assert!((a - 20.0).abs() < 1e-12 && (b - 80.0f64.hypot(6.0)).abs() < 1e-12 && (b - 80.2247).abs() < 1e-4);
+    assert!((a - 20.0).abs() < 1e-12 && (b - 80.0f64.det_hypot(6.0)).abs() < 1e-12 && (b - 80.2247).abs() < 1e-4);
     let bar = Holder { z: [0.5, 70.0], x: [-7.0, -1.0], height: 6.0, round: true };
     assert_eq!(bar.radii(4.0), [0.0, 3.0]);
     assert_eq!(bar.radii(8.0), [1.0, 7.0]);
@@ -579,7 +580,7 @@ fn a_drill_goes_no_deeper_than_its_holder_lets_it() {
     let b = cut(cyl(10.0, 0.0, 50.0), cyl(6.0, -1.0, 51.0));
     let j = job(22.0, "");
     let pl = plan(&j, read(&b, super::job::Front::PlusZ).unwrap()).unwrap();
-    let tip = 4.0 / 59f64.to_radians().tan();
+    let tip = 4.0 / 59f64.to_radians().det_tan();
     let d = feeds(&pl.ops, LatheOpKind::Drilling);
     let deepest = d.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
     assert!((deepest + 44.0).abs() < 1e-9, "{deepest}");

@@ -17,6 +17,7 @@ use crate::job::Tool;
 use crate::region::{Area, Ring};
 use crate::toolpath::PathBuilder;
 use crate::{CamError, Result};
+use cad_geom::det::DetMath;
 
 /// Directions the engagement is sampled in round the cutter's edge.
 const RAYS: usize = 192;
@@ -60,7 +61,7 @@ impl AdaptiveParams {
         } else if e >= std::f64::consts::FRAC_PI_2 || self.max_thinning <= 1.0 {
             1.0
         } else {
-            let f = (1.0 / e.sin().max(1e-6)).min(self.max_thinning);
+            let f = (1.0 / e.det_sin().max(1e-6)).min(self.max_thinning);
             ((f * 10.0 + 1e-9).floor() / 10.0).max(1.0)
         }
     }
@@ -69,7 +70,7 @@ impl AdaptiveParams {
     /// the arc of its edge, from straight ahead round to where the uncut material ends,
     /// acos(1 − step/rt) (180° in a full slot).
     pub fn straight_engagement(step: f64, rt: f64) -> f64 {
-        (1.0 - (step / rt).clamp(0.0, 2.0)).clamp(-1.0, 1.0).acos()
+        (1.0 - (step / rt).clamp(0.0, 2.0)).clamp(-1.0, 1.0).det_acos()
     }
 }
 
@@ -145,7 +146,7 @@ impl Cleared {
         for j in lo_j..=hi_j {
             for i in lo_i..=hi_i {
                 let (x, y) = (self.x0 + (i as f64 + 0.5) * self.h, self.y0 + (j as f64 + 0.5) * self.h);
-                if (x - c[0]).hypot(y - c[1]) <= r {
+                if (x - c[0]).det_hypot(y - c[1]) <= r {
                     self.set(i, j);
                 }
             }
@@ -178,7 +179,7 @@ impl Cleared {
             for i in i0..=i1 {
                 let x = self.x0 + (i as f64 + 0.5) * self.h;
                 let t = if l2 > 0.0 { (((x - a[0]) * dx + (y - a[1]) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-                if (x - a[0] - t * dx).hypot(y - a[1] - t * dy) <= r {
+                if (x - a[0] - t * dx).det_hypot(y - a[1] - t * dy) <= r {
                     self.set(i, j);
                 }
             }
@@ -194,7 +195,7 @@ impl Cleared {
         let uncut = (0..RAYS)
             .filter(|k| {
                 let a = *k as f64 * std::f64::consts::TAU / RAYS as f64;
-                let (c, s) = (a.cos(), a.sin());
+                let (c, s) = (a.det_cos(), a.det_sin());
                 c * dir[0] + s * dir[1] > 0.0 && !self.is_cut([p[0] + rr * c, p[1] + rr * s])
             })
             .count();
@@ -209,7 +210,7 @@ fn hot_points(segs: &[Vec<[f64; 2]>], cleared: &Cleared, rt: f64, limit: f64, wa
     let mut hot: Vec<[f64; 2]> = Vec::new();
     for w in segs.iter().flat_map(|sg| sg.windows(2)) {
         let (Some(a), Some(b)) = (w.first(), w.get(1)) else { continue };
-        let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let len = (b[0] - a[0]).det_hypot(b[1] - a[1]);
         if len <= 1e-9 {
             continue;
         }
@@ -223,7 +224,7 @@ fn hot_points(segs: &[Vec<[f64; 2]>], cleared: &Cleared, rt: f64, limit: f64, wa
             let e = cleared.engagement(q, dir, rt);
             if e > limit
                 && (e > wall_limit || !walls.near(q))
-                && hot.last().is_none_or(|h| (h[0] - q[0]).hypot(h[1] - q[1]) > 0.5)
+                && hot.last().is_none_or(|h| (h[0] - q[0]).det_hypot(h[1] - q[1]) > 0.5)
                 && hot.len() < 5_000
             {
                 hot.push(q);
@@ -243,7 +244,7 @@ fn cut(b: &mut PathBuilder, cleared: &Cleared, path: &[[f64; 2]], z: f64, t: &To
         .windows(2)
         .map(|w| {
             let (Some(a), Some(q)) = (w.first(), w.get(1)) else { return std::f64::consts::PI };
-            let len = (q[0] - a[0]).hypot(q[1] - a[1]);
+            let len = (q[0] - a[0]).det_hypot(q[1] - a[1]);
             if len <= 1e-9 {
                 return 0.0;
             }
@@ -270,7 +271,7 @@ fn densify(r: &Ring, max: f64) -> Vec<[f64; 2]> {
     let n = r.len();
     for i in 0..n {
         let (Some(a), Some(b)) = (r.get(i), r.get((i + 1) % n)) else { continue };
-        let k = ((a[0] - b[0]).hypot(a[1] - b[1]) / max).ceil().clamp(1.0, 1e5) as usize;
+        let k = ((a[0] - b[0]).det_hypot(a[1] - b[1]) / max).ceil().clamp(1.0, 1e5) as usize;
         for j in 0..k {
             let t = j as f64 / k as f64;
             out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
@@ -355,7 +356,7 @@ impl EdgeGrid {
                 let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
                 let l2 = dx * dx + dy * dy;
                 let t = if l2 > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-                (a[0] + t * dx - p[0]).hypot(a[1] + t * dy - p[1]) <= self.tol
+                (a[0] + t * dx - p[0]).det_hypot(a[1] + t * dy - p[1]) <= self.tol
             })
         })
     }
@@ -390,7 +391,7 @@ fn nearest_piece(
 ) -> Result<Pick> {
     let growth = next.difference(visited)?;
     let near_visited = EdgeGrid::new(visited, tol);
-    let d = |q: [f64; 2], r: [f64; 2]| (q[0] - r[0]).hypot(q[1] - r[1]);
+    let d = |q: [f64; 2], r: [f64; 2]| (q[0] - r[0]).det_hypot(q[1] - r[1]);
     let reach = |sg: &Vec<[f64; 2]>| {
         let first = sg.first().map_or(f64::INFINITY, |q| d(*q, here));
         let last = if both_ways { sg.last().map_or(f64::INFINITY, |q| d(*q, here)) } else { f64::INFINITY };
@@ -579,9 +580,9 @@ fn fronts(next: &Area, visited: &EdgeGrid, spacing: f64) -> Vec<Vec<[f64; 2]>> {
 /// along the edge, as along a pocket's wall from one pass's end to the next one's start, is
 /// inside.
 fn inside_all_the_way(area: &Area, a: [f64; 2], b: [f64; 2]) -> bool {
-    let len = (a[0] - b[0]).hypot(a[1] - b[1]);
+    let len = (a[0] - b[0]).det_hypot(a[1] - b[1]);
     let n = (len / 0.05).ceil().clamp(1.0, 20_000.0) as usize;
-    let near_edge = |p: [f64; 2], tol: f64| nearest_on(area, p).is_some_and(|q| (q[0] - p[0]).hypot(q[1] - p[1]) <= tol);
+    let near_edge = |p: [f64; 2], tol: f64| nearest_on(area, p).is_some_and(|q| (q[0] - p[0]).det_hypot(q[1] - p[1]) <= tol);
     (0..=n).all(|i| {
         let t = i as f64 / n as f64;
         let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
@@ -599,7 +600,7 @@ fn nearest_on(area: &Area, p: [f64; 2]) -> Option<[f64; 2]> {
             let l2 = dx * dx + dy * dy;
             let t = if l2 > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
             let q = [a[0] + t * dx, a[1] + t * dy];
-            let d = (q[0] - p[0]).hypot(q[1] - p[1]);
+            let d = (q[0] - p[0]).det_hypot(q[1] - p[1]);
             if best.is_none_or(|(_, bd)| d < bd) {
                 best = Some((q, d));
             }
@@ -665,7 +666,7 @@ fn clear_shape(b: &mut PathBuilder, shape: &Area, z: f64, from: f64, t: &Tool, p
     let wall_limit = p.max_engagement.max(std::f64::consts::FRAC_PI_2 + AdaptiveParams::straight_engagement(step, rt));
     b.travel_to([c[0] + rh, c[1]], from);
     b.line([c[0] + rh, c[1], from], t.plunge);
-    let pitch = (std::f64::consts::TAU * rh * p.ramp.tan()).max(0.01);
+    let pitch = (std::f64::consts::TAU * rh * p.ramp.det_tan()).max(0.01);
     // a helix as wide as half the cutter is a slot going down
     b.helix(c, rh, z, pitch, t.feed * p.slotting);
     cleared.stamp(c, rh + rt);
@@ -746,7 +747,7 @@ fn clear_shape(b: &mut PathBuilder, shape: &Area, z: f64, from: f64, t: &Tool, p
         let mut todo = segs;
         while !todo.is_empty() {
             let here = [b.at[0], b.at[1]];
-            let d = |q: &[f64; 2]| (q[0] - here[0]).hypot(q[1] - here[1]);
+            let d = |q: &[f64; 2]| (q[0] - here[0]).det_hypot(q[1] - here[1]);
             // nearest start (or end, cutting both ways)
             let (i, rev) = todo
                 .iter()
@@ -772,7 +773,7 @@ fn clear_shape(b: &mut PathBuilder, shape: &Area, z: f64, from: f64, t: &Tool, p
                 // that first stretch again at full width.
                 let (rlo, rhi) = bbox(&sg, maps.pad);
                 let near = cen.window(rlo, rhi)?;
-                let len: f64 = sg.windows(2).map(|w| w.first().zip(w.get(1)).map_or(0.0, |(a, b)| (b[0] - a[0]).hypot(b[1] - a[1]))).sum();
+                let len: f64 = sg.windows(2).map(|w| w.first().zip(w.get(1)).map_or(0.0, |(a, b)| (b[0] - a[0]).det_hypot(b[1] - a[1]))).sum();
                 let lead_len = (len / 4.0).max(2.0).min(len * 0.9);
                 let mut along = 0.0;
                 let mut lead: Vec<[f64; 2]> = Vec::new();
@@ -781,7 +782,7 @@ fn clear_shape(b: &mut PathBuilder, shape: &Area, z: f64, from: f64, t: &Tool, p
                     if lead.is_empty() {
                         lead.push(nearest_on(&near, *a).unwrap_or(*a));
                     }
-                    along += (q[0] - a[0]).hypot(q[1] - a[1]);
+                    along += (q[0] - a[0]).det_hypot(q[1] - a[1]);
                     if along >= lead_len {
                         break;
                     }
@@ -839,11 +840,11 @@ struct Maps<'a> {
 #[allow(clippy::too_many_arguments)]
 fn link(b: &mut PathBuilder, maps: &Maps, hub: [f64; 2], to: [f64; 2], z: f64, from: f64, t: &Tool, p: &AdaptiveParams) -> Result<()> {
     let here = [b.at[0], b.at[1]];
-    if (here[0] - to[0]).hypot(here[1] - to[1]) < 1e-9 && (b.at[2] - z).abs() < 1e-9 {
+    if (here[0] - to[0]).det_hypot(here[1] - to[1]) < 1e-9 && (b.at[2] - z).abs() < 1e-9 {
         return Ok(());
     }
     let down = (b.at[2] - z).abs() < 1e-9;
-    let d = |a: [f64; 2], q: [f64; 2]| (a[0] - q[0]).hypot(a[1] - q[1]);
+    let d = |a: [f64; 2], q: [f64; 2]| (a[0] - q[0]).det_hypot(a[1] - q[1]);
     let (tlo, thi) = bbox(&[to], maps.pad);
     let over = nearest_on(&maps.cen.window(tlo, thi)?, to).unwrap_or(to);
     let lift = from + p.retract;

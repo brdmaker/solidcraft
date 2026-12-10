@@ -16,6 +16,7 @@
 //! polar work (`machine.polar_c_rpm`) at its nearest point to the centre, and a move that would pass within [`R_MIN`] of it is cut
 //! there: the tool lifts, goes round the centre in the air, and comes back down.
 
+use cad_geom::det::DetMath;
 use solidcore_record::Vec3;
 use solidcraft_kernel::{Body, FaceSurface, face_surface};
 
@@ -146,8 +147,8 @@ pub fn axial_holes(job: &CtxJob, f: &PartFeatures, taken: &[[f64; 2]]) -> (Vec<L
     let mut ops: Vec<LiveOp> = Vec::new();
     let mut done = Vec::new();
     for h in &f.holes {
-        let r = h.center[0].hypot(h.center[1]);
-        if r < 1e-3 || taken.iter().any(|c| (c[0] - h.center[0]).hypot(c[1] - h.center[1]) < 1e-3) {
+        let r = h.center[0].det_hypot(h.center[1]);
+        if r < 1e-3 || taken.iter().any(|c| (c[0] - h.center[0]).det_hypot(c[1] - h.center[1]) < 1e-3) {
             continue;
         }
         // open to this face: no floor of the part above its top over the drill's circle
@@ -168,7 +169,7 @@ pub fn axial_holes(job: &CtxJob, f: &PartFeatures, taken: &[[f64; 2]]) -> (Vec<L
             ));
             continue;
         };
-        let tip = t.diameter / 2.0 / (t.tip_angle_deg.unwrap_or(118.0).to_radians() / 2.0).tan();
+        let tip = t.diameter / 2.0 / (t.tip_angle_deg.unwrap_or(118.0).to_radians() / 2.0).det_tan();
         let to = if h.through { h.z_bottom - tip - 0.5 } else { h.z_bottom };
         if !h.through {
             warnings.push(format!(
@@ -189,7 +190,7 @@ pub fn axial_holes(job: &CtxJob, f: &PartFeatures, taken: &[[f64; 2]]) -> (Vec<L
             ));
         }
         let to = to.max(h.z_top - t.flute_length);
-        let at = DrillAt { c: deg(h.center[1].atan2(h.center[0])), r, z: h.z_top, to };
+        let at = DrillAt { c: deg(h.center[1].det_atan2(h.center[0])), r, z: h.z_top, to };
         done.push(h.center);
         match ops.iter_mut().find(|o| o.tool == t.number) {
             Some(o) => o.holes.push(at),
@@ -216,7 +217,7 @@ pub fn axial_holes(job: &CtxJob, f: &PartFeatures, taken: &[[f64; 2]]) -> (Vec<L
 /// Points along a face's edges (its corners and between), in the body's frame.
 fn face_points(body: &Body, f: usize) -> Vec<[f64; 3]> {
     use solidcore_record::brep::Loop;
-    use solidcraft_geom::brep::eval::CurveEval;
+    use solidcraft_kernel::api::eval::{CurveEval as _, RecordEval as _};
     let rec = body.record();
     let mut out = Vec::new();
     for lp in rec.faces.get(f).map(|x| x.loops.as_slice()).unwrap_or_default() {
@@ -225,7 +226,7 @@ fn face_points(body: &Body, f: usize) -> Vec<[f64; 3]> {
                 for oe in edges {
                     let Some(e) = rec.edges.get(oe.edge as usize) else { continue };
                     out.extend(e.vertices.iter().filter_map(|v| rec.vertices.get(*v as usize)).map(|v| v.point));
-                    if let Ok(c) = CurveEval::new(e.parameters()) {
+                    if let Ok(c) = solidcraft_kernel::record_eval().curve(e.parameters()) {
                         let [t0, t1] = e.interval;
                         out.extend((1..16).filter_map(|i| c.point(t0 + (t1 - t0) * i as f64 / 16.0)).map(|p| [p.x, p.y, p.z]));
                     }
@@ -262,7 +263,7 @@ pub fn radial(job: &CtxJob, body: &Body, p: &Profile) -> (Vec<LiveOp>, Vec<Strin
                     .iter()
                     .map(|q| {
                         let d = [q[0] - origin.x, q[1] - origin.y, q[2] - origin.z];
-                        (d[0] * v[0] + d[1] * v[1] + d[2] * v[2]).atan2(d[0] * u[0] + d[1] * u[1] + d[2] * u[2])
+                        (d[0] * v[0] + d[1] * v[1] + d[2] * v[2]).det_atan2(d[0] * u[0] + d[1] * u[1] + d[2] * u[2])
                     })
                     .collect();
                 angs.sort_by(f64::total_cmp);
@@ -278,9 +279,9 @@ pub fn radial(job: &CtxJob, body: &Body, p: &Profile) -> (Vec<LiveOp>, Vec<Strin
                     let zs = [origin.z, origin.z];
                     // one direction for both halves of a split cylinder
                     let (ang, t) = if n[0] < -1e-9 || (n[0].abs() <= 1e-9 && n[1] < 0.0) {
-                        ((-n[1]).atan2(-n[0]), [-t[1], -t[0]])
+                        ((-n[1]).det_atan2(-n[0]), [-t[1], -t[0]])
                     } else {
-                        (n[1].atan2(n[0]), t)
+                        (n[1].det_atan2(n[0]), t)
                     };
                     holes.push((ang, origin.z, radius, t, zs));
                 } else {
@@ -322,7 +323,7 @@ pub fn radial(job: &CtxJob, body: &Body, p: &Profile) -> (Vec<LiveOp>, Vec<Strin
             warnings.push(format!("the Ø{d:.2} cross hole at Z{z:.3} is not drilled: no live radial drill of that size"));
             continue;
         };
-        let tip = r / (tool.tip_angle_deg.unwrap_or(118.0).to_radians() / 2.0).tan();
+        let tip = r / (tool.tip_angle_deg.unwrap_or(118.0).to_radians() / 2.0).det_tan();
         let surface = od_at(p, z);
         let through = t[0] < -r && t[1] > r;
         // from each open side: to just past the centre (as far as X goes) for a through hole
@@ -404,7 +405,7 @@ pub fn radial(job: &CtxJob, body: &Body, p: &Profile) -> (Vec<LiveOp>, Vec<Strin
             plunge: tool.plunge,
             peck: None,
             holes: Vec::new(),
-            c: deg(n[1].atan2(n[0])),
+            c: deg(n[1].det_atan2(n[0])),
             moves: mv,
         });
     }
@@ -416,13 +417,13 @@ fn closest(a: [f64; 2], b: [f64; 2]) -> (f64, f64) {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let l2 = dx * dx + dy * dy;
     let t = if l2 > 0.0 { (-(a[0] * dx + a[1] * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-    (t, (a[0] + t * dx).hypot(a[1] + t * dy))
+    (t, (a[0] + t * dx).det_hypot(a[1] + t * dy))
 }
 
 /// The feed for a polar move from `a` to `b`: `f`, held so C turns no faster than `c_max`
 /// (degrees a second) at its nearest point to the centre (a move along Z alone turns no C).
 fn polar_feed(a: [f64; 2], b: [f64; 2], f: f64, c_max: f64) -> f64 {
-    if (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9 {
+    if (a[0] - b[0]).det_hypot(a[1] - b[1]) < 1e-9 {
         return f;
     }
     let (_, r) = closest(a, b);
@@ -486,7 +487,7 @@ impl Polar<'_> {
             self.push([p0[0], p0[1], self.clear], POLAR_RAPID);
         }
         // round the centre, the short way
-        let (a0, a1) = (p0[1].atan2(p0[0]), p1[1].atan2(p1[0]));
+        let (a0, a1) = (p0[1].det_atan2(p0[0]), p1[1].det_atan2(p1[0]));
         let mut sweep = a1 - a0;
         while sweep > std::f64::consts::PI {
             sweep -= std::f64::consts::TAU;
@@ -497,7 +498,7 @@ impl Polar<'_> {
         let steps = ((sweep.abs() / 0.2).ceil() as usize).max(1);
         for k in 1..=steps {
             let ang = a0 + sweep * k as f64 / steps as f64;
-            self.push([R_ROUND * ang.cos(), R_ROUND * ang.sin(), self.clear], POLAR_RAPID);
+            self.push([R_ROUND * ang.det_cos(), R_ROUND * ang.det_sin(), self.clear], POLAR_RAPID);
         }
         self.push([p1[0], p1[1], self.clear], POLAR_RAPID);
         if z < self.clear - 1e-9 {
@@ -525,7 +526,7 @@ impl Polar<'_> {
 /// A closed ring as a path starting at its point farthest from the centre (most likely in the
 /// air), round and back to it.
 fn ring_path(r: &Ring) -> Vec<[f64; 2]> {
-    let start = r.iter().enumerate().max_by(|a, b| a.1[0].hypot(a.1[1]).total_cmp(&b.1[0].hypot(b.1[1]))).map_or(0, |(i, _)| i);
+    let start = r.iter().enumerate().max_by(|a, b| a.1[0].det_hypot(a.1[1]).total_cmp(&b.1[0].det_hypot(b.1[1]))).map_or(0, |(i, _)| i);
     let mut v: Vec<[f64; 2]> = r.iter().cycle().skip(start).take(r.len()).copied().collect();
     if let Some(&f) = v.first() {
         v.push(f);
@@ -672,7 +673,7 @@ pub fn estimate(op: &LiveOp) -> f64 {
     for m in &op.moves {
         let to = m.to();
         let from = at.unwrap_or(to);
-        let len = ((to[0] - from[0]).powi(2) + (to[1] - from[1]).powi(2) + (to[2] - from[2]).powi(2)).sqrt();
+        let len = ((to[0] - from[0]).det_powi(2) + (to[1] - from[1]).det_powi(2) + (to[2] - from[2]).det_powi(2)).sqrt();
         let f = match m {
             LiveMove::Rapid(_) => 3000.0,
             LiveMove::Feed(_, f) => f.max(1.0),

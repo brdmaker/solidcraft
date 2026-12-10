@@ -15,6 +15,7 @@ use crate::lathe::plan::{LatheOpKind, LathePlan, TipMove};
 use crate::lathe::post::{OpWriter, tool_line};
 use crate::post::{comment, num, word};
 use crate::{CamError, Result};
+use cad_geom::det::DetMath;
 
 /// The sync point both programs meet at before the transfer.
 pub const TRANSFER_SYNC: u32 = 3;
@@ -195,7 +196,7 @@ fn live_blocks(job: &CtxJob, lathe: &LatheJob, op: &LiveOp, w: &mut OpWriter) ->
             // coordinates, a diameter)
             let skip = match op.moves.first() {
                 Some(LiveMove::Rapid(p)) => {
-                    g.push(format!("G0 X{} Z{}", f(2.0 * p[0].hypot(p[1]).max(R_MIN + 1.0)), f(p[2])));
+                    g.push(format!("G0 X{} Z{}", f(2.0 * p[0].det_hypot(p[1]).max(R_MIN + 1.0)), f(p[2])));
                     1
                 }
                 _ => 0,

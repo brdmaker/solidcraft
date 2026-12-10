@@ -14,6 +14,7 @@
 //! `G98 G81` or `G83` with pecks, back to the height the tool came from. Words that do not change
 //! (an axis, the feed) are left out, as the control keeps them.
 
+use cad_geom::det::DetMath;
 use std::fmt::Write as _;
 
 use crate::job::{Coolant, Job};
@@ -359,7 +360,7 @@ fn dist_to_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let l2 = dx * dx + dy * dy;
     let t = if l2 > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-    (a[0] + t * dx - p[0]).hypot(a[1] + t * dy - p[1])
+    (a[0] + t * dx - p[0]).det_hypot(a[1] + t * dy - p[1])
 }
 
 /// The furthest point `b` > `a` that a straight line from `a` reaches with every point between,
@@ -402,16 +403,16 @@ fn longest_arc(pts: &[[f64; 2]], a: usize, tol: f64) -> Option<(usize, [f64; 2],
         let pb = *pts.get(b)?;
         let pm = *pts.get((a + b) / 2)?;
         // an arc ending back at its start is a full turn to the control
-        if (pb[0] - pa[0]).hypot(pb[1] - pa[1]) < 0.01 {
+        if (pb[0] - pa[0]).det_hypot(pb[1] - pa[1]) < 0.01 {
             break;
         }
         let Some(c) = circle(pa, pm, pb) else { break };
-        let r = (pa[0] - c[0]).hypot(pa[1] - c[1]);
+        let r = (pa[0] - c[0]).det_hypot(pa[1] - c[1]);
         if !(0.05..=5000.0).contains(&r) {
             break;
         }
         let ccw = (pm[0] - pa[0]) * (pb[1] - pm[1]) - (pm[1] - pa[1]) * (pb[0] - pm[0]) > 0.0;
-        let ang = |p: [f64; 2]| (p[1] - c[1]).atan2(p[0] - c[0]);
+        let ang = |p: [f64; 2]| (p[1] - c[1]).det_atan2(p[0] - c[0]);
         let a0 = ang(pa);
         let along = |p: [f64; 2]| {
             let d = ang(p) - a0;
@@ -422,7 +423,7 @@ fn longest_arc(pts: &[[f64; 2]], a: usize, tol: f64) -> Option<(usize, [f64; 2],
         for k in a + 1..=b {
             let (Some(&p), Some(&q)) = (pts.get(k), pts.get(k - 1)) else { return best };
             // furthest from the circle along the piece: at an end, or where it comes closest to the centre
-            let off = ((p[0] - c[0]).hypot(p[1] - c[1]) - r).abs().max(r - dist_to_segment(c, q, p));
+            let off = ((p[0] - c[0]).det_hypot(p[1] - c[1]) - r).abs().max(r - dist_to_segment(c, q, p));
             let t = if k == b { along(p).max(last) } else { along(p) };
             if off > tol || t + 1e-9 < last {
                 ok = false;

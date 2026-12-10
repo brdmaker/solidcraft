@@ -9,6 +9,7 @@
 //! rings, leaving `stock_to_leave`; finishing cuts floors at their exact height and walls with the
 //! finish tool; the profile cuts the part free last, over tabs.
 
+use cad_geom::det::DetMath;
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -197,7 +198,7 @@ fn climb_inside(r: &Ring) -> Ring {
 
 /// Is the straight move from `a` to `b` inside `area` all the way?
 fn inside_all_the_way(area: &Area, a: [f64; 2], b: [f64; 2]) -> bool {
-    let n = ((a[0] - b[0]).hypot(a[1] - b[1]) / 0.5).ceil().clamp(1.0, 400.0) as usize;
+    let n = ((a[0] - b[0]).det_hypot(a[1] - b[1]) / 0.5).ceil().clamp(1.0, 400.0) as usize;
     (0..=n).all(|i| {
         let t = i as f64 / n as f64;
         area.contains([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])
@@ -213,7 +214,7 @@ fn clear_rings(b: &mut PathBuilder, rings: &[Ring], allowed: &Area, z: f64, from
         let Some(_) = r.first() else { continue };
         let start = nearest_vertex(&r, [b.at[0], b.at[1]]);
         let Some(&p) = r.get(start) else { continue };
-        let reach = (p[0] - b.at[0]).hypot(p[1] - b.at[1]);
+        let reach = (p[0] - b.at[0]).det_hypot(p[1] - b.at[1]);
         if down && reach <= tool.diameter * 2.0 && inside_all_the_way(allowed, [b.at[0], b.at[1]], p) {
             b.line([p[0], p[1], z], tool.feed);
             b.ring(&r, start, z, tool.feed);
@@ -233,7 +234,7 @@ fn split_long(ring: &Ring, max: f64) -> Ring {
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
         let (Some(a), Some(b)) = (ring.get(i), ring.get((i + 1) % n)) else { continue };
-        let k = ((a[0] - b[0]).hypot(a[1] - b[1]) / max.max(0.1)).ceil().clamp(1.0, 10_000.0) as usize;
+        let k = ((a[0] - b[0]).det_hypot(a[1] - b[1]) / max.max(0.1)).ceil().clamp(1.0, 10_000.0) as usize;
         for j in 0..k {
             let t = j as f64 / k as f64;
             out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
@@ -255,23 +256,23 @@ fn lap_feeds(ring: &Ring, material_inside: bool, ae: f64, t: &Tool, job: &Job) -
     if !fd.chip_thinning || fd.max_thinning <= 1.0 || n < 3 || !(ae > 0.0 && ae < r) {
         return vec![t.feed; n];
     }
-    let f = (1.0 / (1.0 - ae / r).acos().sin().max(1e-6)).min(fd.max_thinning);
+    let f = (1.0 / (1.0 - ae / r).det_acos().det_sin().max(1e-6)).min(fd.max_thinning);
     let f = ((f * 10.0 + 1e-9).floor() / 10.0).max(1.0);
     let fast = (t.feed * f).min(job.strategy.rapid_feed.max(t.feed));
     let material_left = material_inside == (signed_area(ring) > 0.0);
     let at = |i: usize| ring.get(i % n).copied().unwrap_or([0.0, 0.0]);
     let seg = |i: usize| {
         let (a, b) = (at(i), at(i + 1));
-        (b[0] - a[0]).hypot(b[1] - a[1])
+        (b[0] - a[0]).det_hypot(b[1] - a[1])
     };
     let hot: Vec<usize> = (0..n)
         .filter(|&k| {
             let (a, b, c) = (at(k + n - 1), at(k), at(k + 1));
             let (d1, d2) = ([b[0] - a[0], b[1] - a[1]], [c[0] - b[0], c[1] - b[1]]);
-            let turn = (d1[0] * d2[1] - d1[1] * d2[0]).atan2(d1[0] * d2[0] + d1[1] * d2[1]);
+            let turn = (d1[0] * d2[1] - d1[1] * d2[0]).det_atan2(d1[0] * d2[0] + d1[1] * d2[1]);
             let away = if material_left { turn < 0.0 } else { turn > 0.0 };
             // a corner (a sharp bend at one vertex), or a curve tighter than 4 r
-            let len = d1[0].hypot(d1[1]).min(d2[0].hypot(d2[1]));
+            let len = d1[0].det_hypot(d1[1]).min(d2[0].det_hypot(d2[1]));
             away && turn.abs() > 1e-6 && (turn.abs() > 20f64.to_radians() || len / turn.abs() < 4.0 * r)
         })
         .collect();
@@ -331,7 +332,7 @@ fn unreached_corners(pocket: &Area, allowed: &Area, rt: f64, z: f64, corners: &m
                 let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
                 let l2 = dx * dx + dy * dy;
                 let t = if l2 > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-                (a[0] + t * dx - p[0]).hypot(a[1] + t * dy - p[1])
+                (a[0] + t * dx - p[0]).det_hypot(a[1] + t * dy - p[1])
             })
             .fold(f64::INFINITY, f64::min)
     };
@@ -349,7 +350,7 @@ fn unreached_corners(pocket: &Area, allowed: &Area, rt: f64, z: f64, corners: &m
         if nearest > 0.05 + 0.02 || area < 0.02 * depth * depth {
             continue;
         }
-        match corners.iter_mut().find(|c| (c.at[0] - tip[0]).hypot(c.at[1] - tip[1]) < 0.01) {
+        match corners.iter_mut().find(|c| (c.at[0] - tip[0]).det_hypot(c.at[1] - tip[1]) < 0.01) {
             Some(c) => {
                 c.z_low = c.z_low.min(z);
                 c.depth = c.depth.max(depth);
@@ -625,7 +626,7 @@ fn holes(cx: &mut Ctx, ops: &mut Vec<Operation>) -> Result<()> {
                 && h.through
                 && let Some(d) = job.drill(2.0 * r)
             {
-                let tip = r / (d.tip_angle().to_radians() / 2.0).tan();
+                let tip = r / (d.tip_angle().to_radians() / 2.0).det_tan();
                 let depth = h.z_top - (bottom - tip);
                 if depth > d.flute_length {
                     cx.warn(format!(
@@ -709,7 +710,7 @@ fn holes(cx: &mut Ctx, ops: &mut Vec<Operation>) -> Result<()> {
                 continue;
             };
             let half = (t.tip_angle() / 2.0).to_radians();
-            let cone_half = ((s.r_top - s.r_bottom) / (s.z_top - s.z_bottom).max(1e-9)).atan();
+            let cone_half = ((s.r_top - s.r_bottom) / (s.z_top - s.z_bottom).max(1e-9)).det_atan();
             if (cone_half - half).abs() > 0.5f64.to_radians() {
                 cx.warn(format!(
                     "{label}: countersink at ({:.3}, {:.3}) is {:.1}°; T{} is {:.1}°",
@@ -723,11 +724,11 @@ fn holes(cx: &mut Ctx, ops: &mut Vec<Operation>) -> Result<()> {
             }
             // Tip below the cone's foot by `chamfer_tip_below`, axis in from the foot by the
             // same times tan(half): the flank lies on the cone. Past the centre: plunge there.
-            let below = cx.job.strategy.chamfer_tip_below.min(s.r_bottom / half.tan());
-            let r = (s.r_bottom - below * half.tan()).max(0.0);
+            let below = cx.job.strategy.chamfer_tip_below.min(s.r_bottom / half.det_tan());
+            let r = (s.r_bottom - below * half.det_tan()).max(0.0);
             let z_tip = s.z_bottom - below;
             // the cutter's cone must span from its tip up to the countersink's top
-            if t.diameter / 2.0 < (s.z_top - z_tip) * half.tan() - 1e-6 {
+            if t.diameter / 2.0 < (s.z_top - z_tip) * half.det_tan() - 1e-6 {
                 cx.warn(format!("{label}: countersink Ø{:.3} at ({:.3}, {:.3}) is wider than T{}", 2.0 * s.r_top, c[0], c[1], t.number));
                 continue;
             }
@@ -882,12 +883,12 @@ fn chamfers(cx: &mut Ctx, ops: &mut Vec<Operation>) -> Result<()> {
         }
         let below = cx.job.strategy.chamfer_tip_below;
         let z_tip = band.z_bottom - below;
-        let reach = (band.z_top - z_tip) * half.tan() + below * half.tan();
+        let reach = (band.z_top - z_tip) * half.det_tan() + below * half.det_tan();
         if reach > t.diameter / 2.0 + 1e-6 {
             cx.warn(format!("{}: a {:.3} mm chamfer is wider than T{} reaches", cx.label, band.width, t.number));
             continue;
         }
-        let shift = below * half.tan();
+        let shift = below * half.det_tan();
         let outline = band.on == "outline";
         // The foot of the band: its outer ring round the outline, its holes round an opening.
         let mut path_rings = Vec::new();
@@ -953,11 +954,11 @@ fn profile(cx: &mut Ctx, ops: &mut Vec<Operation>, ramp: f64) -> Result<()> {
             // Ramp down over the first stretch, which is clear of tabs (they start half a
             // spacing in), steeper when that stretch is short.
             let clear = if tabbed { (crate::region::ring_length(r) / tabs.count as f64 - tab_len) / 2.0 } else { f64::INFINITY };
-            let run = ((from - z) / ramp.tan()).min(clear.max(1e-3) * 0.9);
+            let run = ((from - z) / ramp.det_tan()).min(clear.max(1e-3) * 0.9);
             let mut gone = 0.0;
             let mut prev = p0;
             for &(p, tab) in pts.iter().skip(1) {
-                gone += (p[0] - prev[0]).hypot(p[1] - prev[1]);
+                gone += (p[0] - prev[0]).det_hypot(p[1] - prev[1]);
                 let floor = if tabbed && tab { tab_top } else { z };
                 let ramped = from - (from - z) * (gone / run.max(1e-9)).min(1.0);
                 let zz = ramped.max(floor);

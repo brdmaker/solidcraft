@@ -2,6 +2,7 @@
 //! bore open to the front, threads) and parts it off with chuck 2 holding it, leaving the back
 //! allowance; side 2 faces the back to length and machines the bore open to the back.
 
+use cad_geom::det::DetMath;
 use solidcraft_kernel::Body;
 
 use super::job::CtxJob;
@@ -102,7 +103,7 @@ pub fn plan(job: &CtxJob, body: &Body) -> Result<CtxPlan> {
         .iter()
         .filter(|o| o.kind == LatheOpKind::Drilling)
         .flat_map(|o| {
-            let tip = job1.tool(o.tool).map_or(0.0, |t| t.diameter.unwrap_or(0.0) / 2.0 / (t.point_angle().to_radians() / 2.0).tan());
+            let tip = job1.tool(o.tool).map_or(0.0, |t| t.diameter.unwrap_or(0.0) / 2.0 / (t.point_angle().to_radians() / 2.0).det_tan());
             o.moves.iter().filter_map(move |m| match m {
                 TipMove::Feed(p) => Some(-p[1] - tip),
                 _ => None,
@@ -151,7 +152,7 @@ pub fn estimate(job: &crate::lathe::job::LatheJob, ops: &[crate::lathe::plan::La
         for m in &op.moves {
             let to = m.to();
             let from = at.unwrap_or(to);
-            let len = (to[0] - from[0]).hypot(to[1] - from[1]);
+            let len = (to[0] - from[0]).det_hypot(to[1] - from[1]);
             let r = from[0].abs().max(to[0].abs()).max(1.0);
             let rpm = match op.spindle {
                 Spindle::Rpm(n) => n,

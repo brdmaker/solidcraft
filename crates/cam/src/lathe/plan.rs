@@ -15,6 +15,7 @@
 use super::job::{LatheJob, LatheTool, LatheToolKind};
 use super::profile::Profile;
 use crate::{CamError, Result};
+use cad_geom::det::DetMath;
 
 /// Tolerance of the paths' simplification, mm.
 pub const PATH_TOL: f64 = 0.002;
@@ -183,7 +184,7 @@ fn reach(p: &Profile, rn: f64, descent: f64, back: f64, ahead: f64) -> Reach {
         *slot = best;
     }
     // toward the chuck it falls no faster than the trailing edge allows
-    let fall = dz * descent.to_radians().tan();
+    let fall = dz * descent.to_radians().det_tan();
     for g in (0..n.saturating_sub(1)).rev() {
         let next = c.get(g + 1).copied().unwrap_or(f64::NEG_INFINITY);
         if let Some(v) = c.get_mut(g)
@@ -248,7 +249,7 @@ pub(crate) fn simplify(pts: &[[f64; 2]], tol: f64) -> Vec<[f64; 2]> {
         for i in a + 1..b {
             let Some(p) = pts.get(i) else { continue };
             let t = if l2 > 0.0 { (((p[0] - pa[0]) * dx + (p[1] - pa[1]) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-            let d = (pa[0] + t * dx - p[0]).hypot(pa[1] + t * dy - p[1]);
+            let d = (pa[0] + t * dx - p[0]).det_hypot(pa[1] + t * dy - p[1]);
             if d > far.0 {
                 far = (d, i);
             }
@@ -676,7 +677,7 @@ pub fn plan_with(job: &LatheJob, profile: Profile, scope: &Scope) -> Result<Lath
                 let dia = d.diameter.unwrap_or(0.0);
                 hole = dia / 2.0;
                 bore_end = hole;
-                let tip = hole / (d.point_angle().to_radians() / 2.0).tan();
+                let tip = hole / (d.point_angle().to_radians() / 2.0).det_tan();
                 let through = a == 0;
                 // the point's tip, in work Z
                 let mut bottom = if through { -l - back - tip - 0.5 } else { a as f64 * profile.dz - l };
@@ -687,7 +688,7 @@ pub fn plan_with(job: &LatheJob, profile: Profile, scope: &Scope) -> Result<Lath
                 }
                 // a floor that is the drill's own point (its radius and angle) is drilled to size
                 let drilled_floor = cone.is_some_and(|(rc, len)| {
-                    let angle = 2.0 * (rc / len.max(1e-9)).atan().to_degrees();
+                    let angle = 2.0 * (rc / len.max(1e-9)).det_atan().to_degrees();
                     (rc - hole).abs() <= 2.0 * super::profile::MESH_TOL + profile.dz && (angle - d.point_angle()).abs() <= 1.0
                 });
                 if !through && !drilled_floor && !meets {
@@ -962,7 +963,7 @@ pub fn plan_with(job: &LatheJob, profile: Profile, scope: &Scope) -> Result<Lath
                     // run in and out where the part is no wider than the thread's root (a relief
                     // groove, the air in front, the parting allowance behind), the tool's V clear
                     // of the shoulders beyond
-                    let tan = (th.point_angle().to_radians() / 2.0).tan();
+                    let tan = (th.point_angle().to_radians() / 2.0).det_tan();
                     let in_part = |z: f64| (0.0..=l).contains(&z);
                     // how far from `from` (a step at a time) the part stays under the root, and the
                     // room the V then needs from the shoulder there (as tall as the shoulder, up to
@@ -1005,7 +1006,7 @@ pub fn plan_with(job: &LatheJob, profile: Profile, scope: &Scope) -> Result<Lath
                         warnings.push(format!("thread {}: not cut, no room for it", spec.designation));
                         continue;
                     }
-                    let n = ((depth / th.depth).powi(2)).ceil().clamp(3.0, 30.0) as usize;
+                    let n = ((depth / th.depth).det_powi(2)).ceil().clamp(3.0, 30.0) as usize;
                     let out = major + clr;
                     // going in clear of the thread's start, rapid; else fed
                     let in_air = run_in > depth * tan + 0.05;
