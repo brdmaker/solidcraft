@@ -275,6 +275,63 @@ fn feature_centrelines(p: &solidcraft_engine::Preview, id: u64) -> Vec<Centrelin
         .collect()
 }
 
+/// The bodies of the Frame Members a preview's commands made or changed, each with its member's
+/// id (a line's, a pair's, or a piece's `L>X`, [`frame::members_of_bodies`]) and its mesh: a Path
+/// row and its member light together.
+pub(crate) fn member_bodies(p: &solidcraft_engine::Preview) -> Vec<(String, String, std::sync::Arc<solidcraft_engine::geom::Mesh>)> {
+    let features = p.replies.iter().filter_map(|r| r.get("feature").and_then(Value::as_u64)).filter_map(|id| p.doc.feature(id));
+    let mut out = Vec::new();
+    for f in features.filter(|f| matches!(f.kind, FeatureKind::FrameMember { .. })) {
+        let bodies: Vec<_> = p.after.bodies.iter().filter(|b| b.feature == f.id).collect();
+        let names: Vec<&str> = bodies.iter().map(|b| b.name.as_str()).collect();
+        let Ok(ids) = frame::members_of_bodies(&p.doc, &p.after, f, &names) else { continue };
+        out.extend(bodies.iter().zip(ids).filter_map(|(b, id)| Some((id?, b.name.clone(), b.mesh()))));
+    }
+    out
+}
+
+/// The member id of a Path row: a line's own, a pair's as the preview numbered it.
+fn row_member<'a>(centrelines: &'a [Centreline], items: &'a [Sel], row: PathRow) -> Option<&'a str> {
+    match row {
+        PathRow::Line(i) => line_id(items.get(i)),
+        PathRow::Pair { number, .. } => {
+            let k = number.checked_sub(1)?;
+            centrelines.iter().find(|c| c.pair == Some(k)).map(|c| c.id.as_str())
+        }
+    }
+}
+
+/// The line or pair a member id is of: a piece split off where another tube overlaps it (`L>X`)
+/// is its line's.
+fn member_root(id: &str) -> &str {
+    id.split('>').next().unwrap_or(id)
+}
+
+/// The bodies of the members of the Path row under the pointer, or of the row a click marked:
+/// the view lights them (`viewport::build_highlight`). None while the preview computes: its pairs
+/// may be numbered for another path ([`tubes`]).
+pub(crate) fn hovered_members(app: &SolveApp) -> Vec<&str> {
+    let Some(d) = app.dialog.as_ref().filter(|d| matches!(d.kind, Kind::Frame(_)) && !app.preview.busy) else { return Vec::new() };
+    let Some((0, hovered)) = d.list_hover.as_ref().or(d.marked.as_ref()) else { return Vec::new() };
+    let items = crate::selection::items(&d.inputs, 0);
+    let row = path_entries(items).into_iter().find(|r| items.get(r.first()) == Some(hovered));
+    let Some(id) = row.and_then(|r| row_member(&app.preview.centrelines, items, r)) else { return Vec::new() };
+    app.preview.members.iter().filter(|(m, ..)| member_root(m) == id).map(|(_, b, _)| b.as_str()).collect()
+}
+
+/// The Path row that has the member `body`, by its place in the list ([`path_rows`]), with the
+/// row's first pick: the row lit when the pointer is on it, and the one a click there takes out
+/// (two pairs may start at one point). None while the preview computes, as for
+/// [`hovered_members`].
+pub(crate) fn row_of_body(app: &SolveApp, body: &str) -> Option<(usize, Sel)> {
+    let d = app.dialog.as_ref().filter(|d| matches!(d.kind, Kind::Frame(_)) && !app.preview.busy)?;
+    let (id, ..) = app.preview.members.iter().find(|(_, b, _)| b == body)?;
+    let items = crate::selection::items(&d.inputs, 0);
+    let rows = path_entries(items);
+    let at = rows.iter().position(|r| row_member(&app.preview.centrelines, items, *r) == Some(member_root(id)))?;
+    Some((at, items.get(rows.get(at)?.first())?.clone()))
+}
+
 /// The centrelines shown and picked: the open Frame Member dialog's, while its preview is up to
 /// date with the path (a preview still computing may be of another path).
 fn tubes(app: &SolveApp) -> &[Centreline] {
@@ -469,6 +526,31 @@ pub(crate) fn draw_tubes(app: &SolveApp, painter: &egui::Painter, proj: &crate::
             egui::Stroke::new(1.5, t.construction_geom)
         };
         painter.line_segment([a, b], stroke);
+    }
+}
+
+/// A profile kind's dimension names, in the order its rows (and `Member::dims`) hold them.
+fn dim_names(k: &frame::ProfileKind) -> impl Iterator<Item = &'static str> + '_ {
+    k.required.iter().chain(k.optional).copied()
+}
+
+/// On a Profile switch from kind `from` to `to`, a dimension both show (a width, a height, a
+/// wall) keeps what was typed for it, instead of the other kind's own value (owner, 2026-12-17).
+/// A dimension still at its kind's default, or left empty, is not carried.
+fn carry_typed_dims(kinds: &[frame::ProfileKind], dims: &mut [Vec<String>], from: usize, to: usize) {
+    let (Some(old), Some(new)) = (kinds.get(from), kinds.get(to)) else { return };
+    let defaults = Member::new().dims;
+    let typed: Vec<(&str, String)> = dim_names(old)
+        .zip(dims.get(from).into_iter().flatten())
+        .zip(defaults.get(from).into_iter().flatten())
+        .filter(|((_, v), default)| !v.trim().is_empty() && v != default)
+        .map(|((name, v), _)| (name, v.clone()))
+        .collect();
+    let Some(values) = dims.get_mut(to) else { return };
+    for (name, slot) in dim_names(new).zip(values.iter_mut()) {
+        if let Some((_, v)) = typed.iter().find(|(n, _)| *n == name) {
+            *slot = v.clone();
+        }
     }
 }
 
@@ -1185,7 +1267,7 @@ fn corner_rows(host: &mut impl ToolBody, d: &mut Dialog, lit: Option<usize>, cro
         enter |= host.highlighted(
             &label,
             lit == Some(n),
-            [Field::reference_card(&card, &label, "frame_member", true, fields).with_card_delete(solidcraft_panel_layout::form::CardDelete {
+            [Field::reference_card(&card, &label, "frame_member", true, fields).with_card_delete(solidcraft_ui_intent::form::CardDelete {
                 tooltip: remove_tip,
                 target: &remove_target,
                 clicked: &mut remove,
@@ -1346,7 +1428,11 @@ fn member_rows(app: &SolveApp, host: &mut impl ToolBody, m: &mut Member, inputs:
     } else if !picked {
         let kinds = frame::profile_kinds();
         let labels: Vec<&str> = kinds.iter().map(|k| k.label).collect();
+        let was = m.kind;
         render(host, [Field::choice("frame_profile", "Profile", &mut m.kind, &labels)]);
+        if m.kind != was {
+            carry_typed_dims(&kinds, &mut m.dims, was, m.kind);
+        }
         if let (Some(k), Some(values)) = (kinds.get(m.kind), m.dims.get_mut(m.kind)) {
             for (i, (name, v)) in k.required.iter().chain(k.optional).zip(values.iter_mut()).enumerate() {
                 let id = format!("profile:{}:{name}", k.kind);
@@ -2218,6 +2304,8 @@ pub fn trim_for_feature(app: &SolveApp, kind: &FeatureKind) -> Option<(Kind, Vec
     let mut picks = Vec::new();
     for target in to {
         match target {
+            // A member's body as a cope target (`{"body": ..}`): picked, it would butt the member.
+            TrimTarget::Body { body } if app.session.model.state().frame_member(body.0.as_str()).is_some() => t.kept.push(json!({"body": body.0})),
             TrimTarget::Member { member, side: None } if let Some(name) = body_of(app, member) => picks.push(Sel::Body { name }),
             TrimTarget::Plane { plane: PlaneRef::Origin { name } } => picks.push(Sel::Plane { name: name.clone(), feature: None }),
             TrimTarget::Plane { plane: PlaneRef::Construction { feature, placement: None } } if let Some(f) = app.session.doc.feature(feature.0) => {

@@ -9,7 +9,7 @@ use cad_geom::det::DetMath;
 #[path = "../../../solidcore/crates/solidcore/tests/support/annular_samples.rs"]
 mod annular_samples;
 
-use solidcore_record::{Loop2, Plane, Region2, Vec2, Vec3};
+use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 
 use crate::body::Body;
@@ -465,6 +465,25 @@ fn split_a_body() {
     }
 }
 
+/// A closed solid as a surface: every face and edge kept in its place, nothing inside, and the
+/// same area; a surface comes back a surface.
+#[test]
+fn a_solid_as_a_surface_keeps_every_face() {
+    let b = cube();
+    let skin = crate::as_surface(&b).unwrap();
+    assert!(!b.is_surface() && skin.is_surface());
+    assert_eq!(skin.face_count(), b.face_count());
+    let h = verified(&skin, &b, reach(0.0));
+    for (i, f) in h.faces.iter().enumerate() {
+        assert_eq!(f.origins, [face(i)]);
+        assert_eq!(f.change, Change::Kept);
+    }
+    assert!(h.edges.iter().all(|e| e.origins.len() == 1));
+    let (a, c) = (crate::measure(&b).unwrap().area, crate::measure(&skin).unwrap().area);
+    assert!((a - c).abs() <= 1e-9 * a, "{a} {c}");
+    assert!(crate::as_surface(&skin).unwrap().is_surface());
+}
+
 #[test]
 fn surfaces_keep_their_faces() {
     let b = cube();
@@ -751,7 +770,7 @@ mod smlib {
         assert_eq!(
             e,
             crate::KernelError::Invalid(
-                "shell: a wall of 1.5875 mm does not fit, and no thinner wall builds either, so the wall is not the obstacle: \
+                "shell: the kernel refused a wall of 1.5875 mm, and no thinner wall builds either, so the wall is not the obstacle: \
                  a face of the body curves too tightly to offset inwards, or the body has faces too small or too many to offset into a solid \
                  (a curve cut as many tiny flat pieces, for example); round the tight bend or rebuild the body with smoother faces"
                     .into()
@@ -829,10 +848,17 @@ mod smlib {
         use solidcraft_smlib::Error as SmError;
         let typed = |why| SmError::RefusedWithDiagnostic { refusal: Ops::OffsetRefused { face: None, why }, diagnostic: "offset::…".into() };
         let cases = [
+            (
+                typed(Why::NotCertified { distance: -0.5 }),
+                "the kernel refuses the offset: its offset by -0.5 is neither proved regular nor proved to fold; no largest wall is certified",
+            ),
             (typed(Why::EdgeVanishes), "an edge of the wall closes to nothing"),
             (SmError::Refused(Ops::OffsetRefused { face: Some(3), why: Why::EdgeVanishes }), "an edge of the wall closes to nothing"),
             (typed(Why::Unsound { what: Unsoundness::NotManifoldSolid }), "the walls offset from this body do not close into a solid"),
-            (typed(Why::LoopGapUncertified), "a gap in the outline of a face's offset cannot be bridged within tolerance"),
+            (
+                typed(Why::LoopGapUncertified),
+                "a bridge across a gap in the outline of a face's offset is not certified within tolerance; no largest wall is certified",
+            ),
             (typed(Why::TangentGapUncertified), "where an open face is tangent to a round, an end of the step between them falls off its edge"),
             (
                 typed(Why::Collapses { distance: -2.0, radius: 1.5 }),
@@ -850,7 +876,7 @@ mod smlib {
         for (failure, why) in cases {
             let first = crate::KernelError::Failed(format!("SMLib shell: operation: {failure}"));
             let e = thinner_shell_hint(2.4, &failure, first.clone(), |w| w <= 0.6).to_string();
-            assert!(e.contains(&format!("shell: a wall of 2.4 mm does not fit: {why}")) && e.contains("a wall of 0.6 mm builds"), "{e}");
+            assert!(e.contains(&format!("shell: the kernel refused a wall of 2.4 mm: {why}")) && e.contains("a wall of 0.6 mm builds"), "{e}");
             assert!(!e.contains("curves tighter") && !e.contains("curves too tightly") && !e.contains("offset::"), "{e}");
             // where no thinner wall builds, the kernel's own refusal, naming its cause
             assert_eq!(thinner_shell_hint(2.4, &failure, first.clone(), |_| false), first, "{failure:?}");
@@ -871,7 +897,7 @@ mod smlib {
         };
         let first = crate::KernelError::Failed(format!("SMLib shell: operation: {failure}"));
         let e = thinner_shell_hint(2.0, &failure, first, |w| w <= 1.0).to_string();
-        assert!(e.contains("shell: a wall of 2 mm does not fit: the wall reaches half the width between two opposite faces"), "{e}");
+        assert!(e.contains("shell: the kernel refused a wall of 2 mm: the wall reaches half the width between two opposite faces"), "{e}");
         assert!(e.contains("a wall there must be thinner than 2 mm") && e.contains("a wall of 1 mm builds"), "{e}");
         assert!(!e.contains("largest wall that fits"), "{e}");
     }
@@ -882,34 +908,49 @@ mod smlib {
         sb.tagged(0).unwrap().shell(&[], 1e-3, -t).err().unwrap_or_else(|| panic!("a closed shell of {t} builds"))
     }
 
-    /// #18284: a 100 × 100 × 50 block with two r 10 bosses on top, 18 apart, shelled closed by
-    /// 2. The bosses' insets, of radius 8, are 16 across, so they miss each other where the
-    /// bosses' sides cross: the reflex edge there has no offset, and the kernel refuses a body
-    /// that is not a manifold solid. The hint says that (a wall of 0.5, whose insets of
-    /// 9.5 still cross, builds), never that a face curves too tightly.
+    /// #18284: a 100 × 100 × 50 block with two r 10 bosses on top, 18 apart, shelled closed.
+    /// The bosses' insets, of radius 10 - t on the same axes, miss each other from
+    /// t = (10 + 10 - 18) / 2 = 1 (at 1 itself they touch along a line): the reflex edge where
+    /// the bosses' sides cross has no offset, and the kernel refuses the wall as parting the
+    /// bosses' insets, saying it must be thinner than 1. At 1 and 2 the hint says that and names
+    /// a thinner wall that builds (0.5, whose insets of 9.5 still cross); at 4 and 5, where
+    /// neither thinner wall it tries (half and a quarter) builds, the kernel's own words say
+    /// it. Never a largest wall of 1, which is refused, nor a face that curves too tightly, nor
+    /// a result that is not a solid.
     #[test]
-    fn a_closed_shell_of_crossing_bosses_says_it_does_not_close_into_a_solid() {
+    fn a_closed_shell_of_crossing_bosses_says_how_thin_the_wall_must_be() {
         let block = box_solid(Vec3::new(-50.0, -50.0, 0.0), Vec3::new(50.0, 50.0, 50.0)).unwrap();
         let boss = |y: f64| cylinder(Vec3::new(20.0, y, 50.0), Vec3::Z, 10.0, 20.0).unwrap();
         let b = boolean(&block, &boss(-9.0), BoolOp::Union).unwrap().unwrap();
         let b = boolean(&b, &boss(9.0), BoolOp::Union).unwrap().unwrap();
         let refusal = closed_shell_refusal(&b, 2.0);
-        let not_manifold = |r: &solidcore_ops::Error| {
+        let parted = |r: &solidcore_ops::Error| {
             matches!(
                 r,
-                solidcore_ops::Error::OffsetRefused {
-                    why: solidcore_ops::OffsetRefusal::Unsound { what: solidcore_ops::Unsoundness::NotManifoldSolid },
-                    ..
-                }
+                solidcore_ops::Error::OffsetRefused { why: solidcore_ops::OffsetRefusal::BossInsetsPart { below, .. }, .. } if (*below - 1.0).abs() < 1e-9
             )
         };
         assert!(
-            matches!(&refusal, solidcraft_smlib::Error::RefusedWithDiagnostic { refusal, .. } | solidcraft_smlib::Error::Refused(refusal) if not_manifold(refusal)),
+            matches!(&refusal, solidcraft_smlib::Error::RefusedWithDiagnostic { refusal, .. } | solidcraft_smlib::Error::Refused(refusal) if parted(refusal)),
             "{refusal:?}"
         );
-        let e = offset_backend::shell(&b, &[], 2.0).unwrap_err().to_string();
-        assert!(e.contains("shell: a wall of 2 mm does not fit: the walls offset from this body do not close into a solid; a wall of"), "{e}");
-        assert!(!e.contains("curves"), "{e}");
+        for t in [1.0, 2.0] {
+            let e = offset_backend::shell(&b, &[], t).unwrap_err().to_string();
+            let wall = crate::blend::trimmed_mm(t);
+            assert!(
+                e.contains(&format!(
+                    "shell: the kernel refused a wall of {wall} mm: the wall parts the insets of two bosses whose sides cross, so the walls do not \
+                     meet where the sides do; a wall there must be thinner than 1 mm; a wall of 0.5 mm builds"
+                )),
+                "{t}: {e}"
+            );
+        }
+        for t in [4.0, 5.0] {
+            let e = offset_backend::shell(&b, &[], t).unwrap_err().to_string();
+            assert!(e.ends_with("a wall must be thinner than 1"), "{t}: {e}");
+            assert!(!e.contains("largest wall that fits"), "{t}: {e}");
+            assert!(!e.contains("curves") && !e.contains("not a manifold solid") && !e.contains("do not close into a solid"), "{t}: {e}");
+        }
     }
 
     /// #18239's S0711 in small: a 30 long prism whose section is a 20 wide base rising in
@@ -940,7 +981,7 @@ mod smlib {
             "{refusal:?}"
         );
         let e = offset_backend::shell(&b, &[], 3.0).unwrap_err().to_string();
-        assert!(e.contains("shell: a wall of 3 mm does not fit: an edge of the wall closes to nothing"), "{e}");
+        assert!(e.contains("shell: the kernel refused a wall of 3 mm: an edge of the wall closes to nothing"), "{e}");
         assert!(!e.contains("curves") && !e.contains("do not close into a solid"), "{e}");
         assert!(e.contains("a wall of 1.5 mm builds"), "{e}");
     }
@@ -982,7 +1023,7 @@ mod smlib {
             let e = with_rigor(rigor, || offset_backend::shell(&b, &[], 3.0)).unwrap_err().to_string();
             assert_eq!(retry.worded_by_rigor(), rigor == Rigor::Fast, "{e}");
             drop(retry);
-            assert!(e.contains("shell: a wall of 3 mm does not fit: an edge of the wall closes to nothing"), "{e}");
+            assert!(e.contains("shell: the kernel refused a wall of 3 mm: an edge of the wall closes to nothing"), "{e}");
             assert!(e.contains("a wall of 1.5 mm builds"), "{e}");
         }
     }
@@ -1081,6 +1122,52 @@ mod smlib {
         assert!(e.to_string().contains("not supported yet"), "{e}");
     }
 
+    /// A 1 mm plate, 31.785 long and 3.05 wide, whose far end is an R4.65 arc tangent to its
+    /// long side at (31.785, 3.05): its top face ends in a tip that thins as d² / 2R. SMLib was
+    /// given a point inside the face and picked the face again; here that point fell 3 µm from
+    /// the tip, 4e-7 mm from the long side, and Draft and Offset Face were refused as "equally
+    /// near two faces". The face is now handed over by its index.
+    #[test]
+    fn a_top_face_ending_in_a_tangent_tip_drafts_and_offsets() {
+        let (l, w, r) = (31.785_f64, 3.05_f64, 4.65_f64);
+        // The arc's centre is (l, c), c = w - r; it meets y = 0 at x = l - h.
+        let c = w - r;
+        let h = (r * r - c * c).sqrt();
+        let (from, to) = (cad_geom::det::atan2(-c, -h), std::f64::consts::FRAC_PI_2);
+        let outer = Loop2 {
+            segs: vec![
+                Seg2::Line { a: Vec2::ZERO, b: Vec2::new(l - h, 0.0) },
+                Seg2::Arc { center: Vec2::new(l, c), radius: r, start: from, sweep: to - from },
+                Seg2::Line { a: Vec2::new(l, w), b: Vec2::new(0.0, w) },
+                Seg2::Line { a: Vec2::new(0.0, w), b: Vec2::ZERO },
+            ],
+        };
+        let plate = extrude(&Plane::XY, &[Region2 { outer, holes: vec![] }], 0.0, 1.0).unwrap().pop().unwrap();
+        // The outline is 0 <= x <= l - sqrt(r² - (y - c)²) over 0 <= y <= w: its area, and the
+        // moment of that area about the long side y = w, from the antiderivatives of
+        // sqrt(r² - t²) and t sqrt(r² - t²), t = y - c.
+        let s = |t: f64| 0.5 * (t * (r * r - t * t).sqrt() + r * r * cad_geom::det::asin(t / r));
+        let ts = |t: f64| -cad_geom::det::powf(r * r - t * t, 1.5) / 3.0;
+        let area = l * w - (s(w - c) - s(-c));
+        let moment = l * w * w / 2.0 - ((w - c) * (s(w - c) - s(-c)) - (ts(w - c) - ts(-c)));
+        assert!((volume(&plate) - area).abs() < 1e-6, "{} vs {area}", volume(&plate));
+        let top = Vec3::new(0.4 * l, w / 2.0, 1.0);
+
+        // Drafted 10° about its line on the plane y = w, pull +y: a positive angle leans a face
+        // in going along the pull, so the top, which lies against the pull from that line, rises
+        // (w - y) tan 10° above z = 1.
+        let deg = std::f64::consts::PI / 180.0;
+        let neutral = Plane { origin: Vec3::new(0.0, w, 0.0), x: Vec3::X, y: Vec3::Z };
+        let drafted = offset_backend::draft(&plate, &[top], &neutral, Vec3::Y, 10.0 * deg).unwrap_or_else(|e| panic!("{e}"));
+        let exact = area + cad_geom::det::tan(10.0 * deg) * moment;
+        assert!((volume(&drafted) - exact).abs() < 1e-6, "{} vs {exact}", volume(&drafted));
+
+        // Moved up 0.2: the plate is 1.2 thick.
+        let (moved, faces) = offset_backend::offset_faces(&plate, &[top], 0.2).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(faces, [face_at(&plate, top)]);
+        assert!((volume(&moved) - 1.2 * area).abs() < 1e-6, "{} vs {}", volume(&moved), 1.2 * area);
+    }
+
     /// #22807: drafting an Ø20 x 100 mm cylinder by 6° about XY closes the cone to an apex at
     /// z = 10 / tan(6°) ≈ 95.14 mm < 100 mm. The refusal names that geometric reason and is
     /// `KernelError::Invalid`, not "not supported yet".
@@ -1092,5 +1179,42 @@ mod smlib {
         let text = e.to_string();
         assert!(text.contains("a drafted cone would close within the face"), "{text}");
         assert!(!text.contains("not supported yet"), "{text}");
+    }
+
+    /// #29848: a 60 m × 40 m × 25 m tray whose four vertical edges are rounded to 3000.01 mm
+    /// and shelled inward by 3000 mm keeps 0.01 mm inner corner rounds that pass SMLib's
+    /// full decoded check (`EachStep`) and yield the exact volume after the floor hole cut.
+    #[test]
+    fn large_tray_with_small_inner_corner_round_shells_and_passes_check() {
+        let b = box_solid(Vec3::ZERO, Vec3::new(60000.0, 40000.0, 25000.0)).unwrap();
+        let edges =
+            [Vec3::new(0.0, 0.0, 12500.0), Vec3::new(60000.0, 0.0, 12500.0), Vec3::new(0.0, 40000.0, 12500.0), Vec3::new(60000.0, 40000.0, 12500.0)];
+        let rounded = crate::fillet(&b, &edges, 3000.01).unwrap();
+        let (shelled, _) =
+            crate::validation::validating(crate::Validation::EachStep, || crate::shell(&rounded, &[Vec3::new(52500.0, 20000.0, 25000.0)], 3000.0));
+        let shelled = shelled.unwrap();
+        let hole = cylinder(Vec3::new(30000.0, 20000.0, 0.0), Vec3::Z, 5000.0, 25000.0).unwrap();
+        let (final_body, _) = crate::validation::validating(crate::Validation::EachStep, || crate::boolean(&shelled, &hole, crate::BoolOp::Cut));
+        let final_body = final_body.unwrap().unwrap();
+        let expected = 93_539_969_999_994.0 / 5.0 + 1_500_015_000_003.0 / 10.0 * std::f64::consts::PI;
+        let measured = volume(&final_body);
+        assert!((measured - expected).abs() / expected < 1e-10, "measured={measured} expected={expected}");
+    }
+
+    /// Faces given by number to a body SMLib numbers apart: each wanted face must be met by
+    /// exactly one SMLib face's inside point. Met once, it's that SMLib face; not met, or met by
+    /// two (a point that fell on a neighbour), the draft is refused rather than guessed.
+    #[test]
+    fn numbered_faces_match_one_smlib_face_each_or_are_refused() {
+        use crate::offset_backend::one_each;
+        // SMLib faces 0..4 lie on body faces 2, 0, 3, (none), 1
+        let on = [Some(2), Some(0), Some(3), None, Some(1)];
+        assert_eq!(one_each("draft", &on, &[0, 3, 1]).unwrap(), vec![1, 2, 4]);
+        assert!(one_each("draft", &on, &[4]).is_err(), "no SMLib face lies on face 4");
+        // a second SMLib face whose point fell on face 3 makes face 3 ambiguous
+        let twice = [Some(2), Some(0), Some(3), Some(3), Some(1)];
+        let e = one_each("draft", &twice, &[3]).unwrap_err().to_string();
+        assert!(e.contains("more than one"), "{e}");
+        assert_eq!(one_each("draft", &twice, &[0, 2]).unwrap(), vec![1, 0]);
     }
 }
