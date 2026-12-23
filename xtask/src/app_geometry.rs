@@ -124,6 +124,11 @@ pub fn app_crates(root: &Path) -> Result<Vec<AppCrate>, String> {
     app_crates_in(&meta, &root)
 }
 
+/// Crates the app-geometry and maths-copies checks leave out on the `cam` branch: the CAM is kept
+/// as separate, self-contained code (its own toolpath, simulation and post-processor maths), not
+/// moved into solidcore. Branch-only: drop this list when the CAM lands on main.
+pub const CAM_BRANCH_EXEMPT: &[&str] = &["crates/cam"];
+
 /// [`app_crates`] on metadata already read.
 pub fn app_crates_in(meta: &serde_json::Value, root: &Path) -> Result<Vec<AppCrate>, String> {
     let rel = |p: &str| -> Option<String> {
@@ -135,7 +140,7 @@ pub fn app_crates_in(meta: &serde_json::Value, root: &Path) -> Result<Vec<AppCra
     for p in meta["packages"].as_array().ok_or("cargo metadata: no packages array")? {
         let Some(dir) = p["manifest_path"].as_str().and_then(|m| Path::new(m).parent()).and_then(|d| rel(&d.to_string_lossy())) else { continue };
         let top = dir.split('/').next().unwrap_or_default();
-        if dir.is_empty() || top == "solidcore" || top == "vendor" || dir == "xtask" {
+        if dir.is_empty() || top == "solidcore" || top == "vendor" || dir == "xtask" || CAM_BRANCH_EXEMPT.contains(&dir.as_str()) {
             continue;
         }
         let mut roots: Vec<String> = p["targets"]
@@ -946,12 +951,13 @@ mod tests {
     }
 
     #[test]
-    fn app_crates_come_from_metadata_without_solidcore_or_xtask() {
+    fn app_crates_come_from_metadata_without_solidcore_xtask_or_the_cam() {
         let root = Path::new("/w");
         let meta: serde_json::Value = serde_json::from_str(
             r#"{"packages":[
                 {"manifest_path":"/w/crates/doc/Cargo.toml","targets":[{"kind":["lib"],"src_path":"/w/crates/doc/src/lib.rs"},{"kind":["test"],"src_path":"/w/crates/doc/tests/a.rs"}]},
                 {"manifest_path":"/w/apps/cli/Cargo.toml","targets":[{"kind":["bin"],"src_path":"/w/apps/cli/src/main.rs"}]},
+                {"manifest_path":"/w/crates/cam/Cargo.toml","targets":[{"kind":["lib"],"src_path":"/w/crates/cam/src/lib.rs"}]},
                 {"manifest_path":"/w/crates/kernel/services/Cargo.toml","targets":[{"kind":["lib"],"src_path":"/w/crates/kernel/services/src/lib.rs"}]},
                 {"manifest_path":"/w/solidcore/crates/cad-geom/Cargo.toml","targets":[{"kind":["lib"],"src_path":"/w/solidcore/crates/cad-geom/src/lib.rs"}]},
                 {"manifest_path":"/w/xtask/Cargo.toml","targets":[{"kind":["bin"],"src_path":"/w/xtask/src/main.rs"}]}]}"#,
