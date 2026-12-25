@@ -1,1 +1,0 @@
-names faces from sample points on the display mesh

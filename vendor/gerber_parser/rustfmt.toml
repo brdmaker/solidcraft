@@ -1,1 +1,0 @@
-# SolidCraft: the vendored crate keeps upstream's formatting (rustfmt defaults), not the workspace's.

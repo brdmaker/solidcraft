@@ -1,1 +1,0 @@
-{{#include ../../../kicad-import.md}}
